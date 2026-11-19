@@ -1,0 +1,67 @@
+@page
+@model SoaksModel
+@using PlaytestOps.Web.Formatting
+@{ ViewData["Title"] = "Soak tests"; }
+@if (Model.Details is { } details)
+{
+    <p><a asp-page="/Soaks">← Soak tests</a></p>
+    <partial name="_SoakReport" model="details" />
+}
+else
+{
+    <h1>Soak tests</h1>
+    <p class="page-description">Run a seeded multiplayer session and measure each player's resource use over time.</p>
+    @if (Model.Error is not null)
+    {
+        <div role="alert" class="alert alert-danger">@Model.Error
+            @if (Model.ConflictId is not null) { <a asp-page="/Soaks" asp-route-id="@Model.ConflictId">View run</a> }
+        </div>
+    }
+    <section class="vcs-card"><h2>New run</h2>
+    @if (!Model.CanOperate)
+    {
+        <p>Start or cancel a run on the dashboard machine. You can follow active runs and open saved reports here.</p>
+    }
+    else if (Model.Builds.Count == 0)
+    {
+        <p>No soak-capable Windows builds are available. Build the KCP arena with the runtime package and its soak adapter, then open this page again.</p>
+        <a asp-page="/Builds">View builds</a>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Start">
+            <input type="hidden" asp-for="RequestKey" />
+            <label class="form-label" asp-for="BuildId">Approved Windows build</label>
+            <select class="form-select mb-3" asp-for="BuildId" required>
+                @foreach (var build in Model.Builds) { <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · @build.Id</option> }
+            </select>
+            <div class="row g-3">
+                <div class="col-sm-4"><label class="form-label" asp-for="PlayerCount">Players, including host</label><input class="form-control" asp-for="PlayerCount" min="2" max="4" required /></div>
+                <div class="col-sm-4"><label class="form-label" asp-for="DurationMinutes">Duration (minutes)</label><input class="form-control" asp-for="DurationMinutes" min="5" max="120" required /></div>
+                <div class="col-sm-4"><label class="form-label" asp-for="Seed">Activity seed</label><input class="form-control" asp-for="Seed" required /></div>
+            </div>
+            <details class="my-3"><summary>Scenario and limits</summary>
+                <p>Each arena player moves, turns and fires. Samples are taken every five seconds. Activity may stall for up to 30 seconds. Unexpected departures or Unity errors fail the run.</p>
+                <div class="row g-3">
+                    <div class="col-sm-4"><label class="form-label" asp-for="MemoryGrowthMiB">Memory growth after warmup (MiB)</label><input class="form-control" type="number" asp-for="MemoryGrowthMiB" min="0" step="any" required /></div>
+                    <div class="col-sm-4"><label class="form-label" asp-for="CpuPercent">Sustained process CPU (%)</label><input class="form-control" type="number" asp-for="CpuPercent" min="0" max="100" step="any" required /></div>
+                    <div class="col-sm-4"><label class="form-label" asp-for="ClientP95RttMs">Client p95 game RTT (ms)</label><input class="form-control" type="number" asp-for="ClientP95RttMs" min="0" step="any" required /></div>
+                </div>
+            </details>
+            <button type="submit" class="btn btn-primary">Start soak test</button>
+        </form>
+    }
+    </section>
+    <section class="vcs-card"><h2>Recent runs</h2>
+    @if (Model.History.Count == 0) { <p>No soak runs have been saved.</p> }
+    else
+    {
+        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Requested (Pacific)</th><th>Players</th><th>Duration</th><th>Result</th></tr></thead><tbody>
+        @foreach (var run in Model.History) {
+            <tr><td><a asp-page="/Soaks" asp-route-id="@run.Id">@PacificTime.FormatUtc(run.CreatedUtc)</a></td>
+            <td>@run.PlayerCount</td><td>@run.DurationMinutes min</td><td>@(run.State == "Finished" ? run.Verdict : run.State)</td></tr>
+        }
+        </tbody></table></div>
+    }
+    </section>
+}

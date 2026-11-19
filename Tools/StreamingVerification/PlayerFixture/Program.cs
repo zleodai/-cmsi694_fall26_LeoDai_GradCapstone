@@ -19,7 +19,9 @@ using var socket = new ClientWebSocket();
 socket.Options.SetRequestHeader("Authorization", "Bearer " + stream.GetProperty("token").GetString());
 var origin = new Uri(stream.GetProperty("origin").GetString()!);
 var uri = new UriBuilder(origin) { Scheme = origin.Scheme == "https" ? "wss" : "ws", Path = $"/api/streaming/runtime/{sessionId}/{instanceId}" }.Uri;
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+var simulateSoak = stream.TryGetProperty("soak", out var soakMode) && soakMode.GetBoolean() &&
+    Environment.GetEnvironmentVariable("PLAYTESTOPS_FIXTURE_SOAK") == "1";
+using var deadline = new CancellationTokenSource(simulateSoak ? TimeSpan.FromMinutes(7) : TimeSpan.FromSeconds(50));
 using var sendGate = new SemaphoreSlim(1, 1);
 async Task Send(string type, Dictionary<string, object?>? fields = null)
 {
@@ -44,12 +46,36 @@ if (arena is { } game)
 }
 var heartbeat = Task.Run(async () =>
 {
+    var cycle = 0;
     try
     {
         while (!deadline.IsCancellationRequested)
         {
             await Task.Delay(500, deadline.Token);
             if (storage is not null && File.Exists(Path.Combine(storage, "exit-now"))) Environment.Exit(17);
+            if (simulateSoak && storage != null && arena is { } simulation)
+            {
+                if (File.Exists(Path.Combine(storage, "soak-start"))) cycle++;
+                var now = DateTimeOffset.UtcNow;
+                var fault = File.Exists(Path.Combine(storage, "fixture-error"));
+                var departure = File.Exists(Path.Combine(storage, "fixture-disconnect"));
+                var sample = new { groupId = simulation.GetProperty("groupId").GetString(), sessionId, instanceId, utc = now,
+                    ready = true, connected = !departure, cycles = cycle, acceptedInputs = cycle * 5, shots = cycle,
+                    checkpointHash = cycle + 38, errors = fault ? 1 : 0, disconnects = departure ? 1 : 0,
+                    lastError = fault ? "tagged fixture error" : "", lastDisconnect = departure ? "Fixture client 1" : "",
+                    hasRtt = role == "client", rttMs = 32, rttUtc = now, droppedEvents = 0 };
+                var pending = Path.Combine(storage, "soak-state.pending");
+                try
+                {
+                    await File.WriteAllTextAsync(pending, JsonSerializer.Serialize(sample), deadline.Token);
+                    File.Move(pending, Path.Combine(storage, "soak-state.json"), true);
+                }
+                catch (IOException)
+                {
+                    // Match the arena producer: a transiently busy snapshot is retried
+                    // at the next tick; it cannot suppress the signaling heartbeat.
+                }
+            }
             if (storage is not null && File.Exists(Path.Combine(storage, "cursor-command.json")))
             {
                 var path = Path.Combine(storage, "cursor-command.json");

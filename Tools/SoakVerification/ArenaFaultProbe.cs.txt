@@ -1,0 +1,43 @@
+// Optional verification-build source. Copy into the fixture Assets folder as ArenaFaultProbe.cs.
+using System;
+using System.IO;
+using Mirror;
+using PlaytestOps.Arena;
+using UnityEngine;
+
+public sealed class ArenaFaultProbe : MonoBehaviour
+{
+    [Serializable] sealed class Config { public bool soak; public string storagePath; public int index; }
+    string directory;
+    double nextCheck;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void Launch()
+    {
+        if (Application.isEditor || Environment.GetEnvironmentVariable("PLAYTESTOPS_SOAK_ACCEPTANCE") != "1") return;
+        string json = Environment.GetEnvironmentVariable("PLAYTESTOPS_ARENA_CONFIG");
+        if (string.IsNullOrEmpty(json)) return;
+        var config = JsonUtility.FromJson<Config>(json);
+        if (!config.soak || config.index == 0) return;
+        var owner = new GameObject("LDAI-38 verification only");
+        DontDestroyOnLoad(owner);
+        owner.AddComponent<ArenaFaultProbe>().directory = config.storagePath;
+    }
+
+    void Update()
+    {
+        if (Time.realtimeSinceStartupAsDouble < nextCheck) return;
+        nextCheck = Time.realtimeSinceStartupAsDouble + 1;
+        if (!File.Exists(Path.Combine(directory, "soak-start"))) return;
+        if (File.Exists(Path.Combine(directory, "inject-soak-error")))
+        {
+            enabled = false;
+            Debug.LogError("LDAI-38 verification: deliberately injected arena error.");
+        }
+        else if (File.Exists(Path.Combine(directory, "inject-soak-disconnect")))
+        {
+            enabled = false;
+            ((ArenaRoomManager)NetworkManager.singleton).Leave();
+        }
+    }
+}

@@ -15,6 +15,9 @@ namespace PlaytestOps.RuntimeStreaming
         private readonly List<string> secrets = new List<string>();
         private readonly object secretLock = new object();
         private int dropped;
+        private int errorCount;
+        private int droppedErrors;
+        private string lastError;
         private bool redactAll;
         private volatile bool disposed;
 
@@ -54,7 +57,14 @@ namespace PlaytestOps.RuntimeStreaming
             lock (queueLock)
             {
                 if (disposed) return;
-                if (entries.Count >= MaximumQueued) { Interlocked.Increment(ref dropped); return; }
+                bool error = type == LogType.Error || type == LogType.Exception || type == LogType.Assert;
+                if (error) { errorCount++; lastError = text; }
+                if (entries.Count >= MaximumQueued)
+                {
+                    if (error) droppedErrors++;
+                    Interlocked.Increment(ref dropped);
+                    return;
+                }
                 entries.Enqueue(new Entry { Level = level, Message = text });
             }
         }
@@ -66,7 +76,18 @@ namespace PlaytestOps.RuntimeStreaming
                 if (disposed || entries.Count == 0) { entry = default; return false; }
                 entry = entries.Dequeue();
             }
-            var text = entry.Message;
+            entry.Message = Sanitize(entry.Message);
+            return true;
+        }
+
+        internal void ReadErrorSummary(out int count, out int lost, out string last)
+        {
+            lock (queueLock) { count = errorCount; lost = droppedErrors; last = lastError; }
+            if (last != null) last = Sanitize(last);
+        }
+
+        private string Sanitize(string text)
+        {
             // Redact at the send boundary, including credentials learned after this log was queued.
             lock (secretLock)
             {
@@ -84,8 +105,7 @@ namespace PlaytestOps.RuntimeStreaming
                 if (char.IsHighSurrogate(text[length - 1])) length--;
                 text = text.Substring(0, length) + " [truncated]";
             }
-            entry.Message = text;
-            return true;
+            return text;
         }
 
         internal int TakeDropped() => Interlocked.Exchange(ref dropped, 0);

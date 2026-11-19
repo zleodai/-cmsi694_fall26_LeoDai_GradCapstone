@@ -34,6 +34,14 @@ Normal player launches do not start streaming. Runtime startup requires explicit
 
 ## Local KCP arena integration
 
+### Running an unattended soak
+
+In the **PlaytestOps Test** Unity project, select the PlaytestOps Runtime Streaming package in Package Manager, open **Samples**, and import **PlaytestOps KCP Arena Soak**. The sample uses the project's Mirror arena, its opted-in player input API, and its Windows KCP build profile. Build a fresh Windows player through PlaytestOps. The sample adds `arena-soak-v1` to that build's capability marker when the KCP arena scenes are included.
+
+On the dashboard's Soak page, select the approved build, duration, player count and seed. The group starts playing after every participant reaches the gameplay scene. Each owner repeatedly moves, turns, fires and releases input through its normal networked player. A cycle uses 72 fixed ticks. The seed and participant index determine the movement and turn sequence. Server-replicated input/shot counters confirm effects, and a checkpoint hash records the command sequence at each completed cycle. The runtime opens only its session signaling connection during a soak. Players run headless with no video capture or browser control lease.
+
+### Interactive streaming
+
 The PlaytestOps Test adapter supports **Host + 1 client**, **Host + 2 clients** and **Host + 3 clients**. Every participant has its own rendered Windows process and WebRTC connection. Four players use a responsive 2 x 2 dashboard grid; resizing the dashboard scales the displayed video while retaining each requested capture resolution.
 
 This is an opt-in game integration. The game's build postprocessor adds `launchProfiles: ["arena-kcp"]` to the capability marker. The supervisor supplies `PLAYTESTOPS_ARENA_CONFIG` with the group's identities, role/index, player count, local KCP address/port and private instance storage. The game adapter starts Mirror/KCP, calls `StreamingGameReadiness.MarkReady("host")` or `MarkReady("client")` only after joining its lobby, and readies/starts the exact requested group through the game's normal lobby rules. The supervisor waits for host readiness before launching joining clients.

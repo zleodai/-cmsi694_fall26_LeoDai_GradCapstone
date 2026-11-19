@@ -9,7 +9,7 @@ using System.Text.Json;
 namespace PlaytestOps.Web.Streaming;
 
 // Each child has a process identity held by its direct or Sandboxie launch provider.
-public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IWebHostEnvironment environment,
+public sealed partial class StreamingSupervisor(StreamingArtifactValidator artifacts, IWebHostEnvironment environment,
     ISteamStreamingLauncher steam) : BackgroundService
 {
     private readonly object gate = new();
@@ -30,6 +30,11 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         public CancellationTokenSource StartupCancellation = new();
         public Task Startup = Task.CompletedTask, Completion = Task.CompletedTask;
         public bool Stopping;
+        public int? SoakSeed;
+        public bool ActivityStarted, SoakReleased;
+        public TaskCompletionSource? ReleaseAfterReport;
+        public string? Failure;
+        public SoakProcessJob? Job;
     }
     private sealed class Session
     {
@@ -46,6 +51,8 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         public bool Diagnostics, Started, Exited, Ready, Stopping;
         public string State = "Starting", Message = "Waiting for the owned player runtime.";
         public DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
+        public int? ProcessId;
+        public DateTimeOffset? ProcessStartedUtc;
         public DateTimeOffset? LastHeartbeat;
         public int? ExitCode;
         public StreamingPeer? Runtime, Viewer;
@@ -102,7 +109,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
 
     private static StreamingLatencyState? LatencyView(Group? active)
     {
-        if (active is null || active.Profile != "arena-kcp" || active.Stopping ||
+        if (active is null || active.Profile != "arena-kcp" || active.SoakSeed.HasValue || active.Stopping ||
             !active.Startup.IsCompletedSuccessfully || active.Sessions.Any(session => !session.Ready || !session.GameReady || session.Exited || session.Stopping))
             return null;
         var links = new List<StreamingLatencyLinkState>();
@@ -177,9 +184,12 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
             s.Ready ? s.Width : 0, s.Ready ? s.Height : 0, s.Runtime is not null, s.Viewer is not null, s.LeaseId is not null && s.LeaseReady,
             s.StartedAt, s.LastHeartbeat, s.ExitCode, s.Logs.ToArray(), s.State == "Failed" ? s.Message : null, s.Diagnostics, s.Exited,
             s.Group.Id, s.Index, s.Role, s.Role == "client" ? $"Client {s.Index}" : s.Role == "host" ? "Host" : "Single player",
-            s.Group.Profile, s.GameReady, s.MouseLockRequested);
+            s.Group.SoakSeed.HasValue ? SoakProfile : s.Group.Profile, s.GameReady, s.MouseLockRequested);
 
-    public async Task<StreamingResult> StartSessionAsync(StreamingStartRequest request, string origin, CancellationToken ct)
+    public Task<StreamingResult> StartSessionAsync(StreamingStartRequest request, string origin, CancellationToken ct)
+        => StartGroupAsync(request, origin, null, null, ct);
+
+    private async Task<StreamingResult> StartGroupAsync(StreamingStartRequest request, string origin, string? runId, int? soakSeed, CancellationToken ct)
     {
         if (!StreamingProtocol.ValidDimensions(request.Width, request.Height))
             return new(null, "Resolution must be even: width 320–1920 and height 180–1080.", 400);
@@ -194,12 +204,14 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
             lock (gate)
             {
                 if (shuttingDown) return new(null, "The streaming supervisor is shutting down.", 409);
-                if (group is { } previous && !previous.Completion.IsCompletedSuccessfully)
+                if (group is { } previous && (!previous.Completion.IsCompletedSuccessfully || (previous.SoakSeed.HasValue && !previous.SoakReleased)))
                     return new(Snapshot(), "A streaming group is active or still releasing its files. Stop it and wait for cleanup before starting another.", 409);
             }
             StreamingArtifact artifact;
             try { artifact = await artifacts.ValidateAsync(request.BuildId, ct); }
             catch (InvalidDataException ex) { return new(null, ex.Message, 400); }
+            if (soakSeed.HasValue && !artifact.SupportsSoak)
+            { artifact.Dispose(); return new(null, "Rebuild the approved KCP arena with the arena-soak-v1 adapter before starting a soak.", 400); }
             if (request.LaunchProfile == "arena-kcp" && !artifact.SupportsArenaKcp)
             { artifact.Dispose(); return new(null, "This approved build does not declare the arena-kcp launch profile. Rebuild with the Arena adapter.", 400); }
             if (request.LaunchProfile == "arena-steam")
@@ -211,10 +223,12 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
                 { artifact.Dispose(); return new(null, exception.Message, 409); }
                 catch { artifact.Dispose(); throw; }
             }
-            var g = new Group { Id = Guid.NewGuid().ToString("N"), Profile = request.LaunchProfile,
+            var g = new Group { Id = runId ?? Guid.NewGuid().ToString("N"), SoakSeed = soakSeed, Profile = request.LaunchProfile,
+                ReleaseAfterReport = soakSeed.HasValue ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null,
                 Artifact = artifact, Port = 0 };
             try
             {
+                if (soakSeed.HasValue) g.Job = new SoakProcessJob();
                 if (g.Profile == "arena-kcp") g.Port = AllocatePort();
                 for (var index = 0; index < request.InstanceCount; index++)
                 {
@@ -233,10 +247,10 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
                     if (index > 0) { s.State = "Waiting"; s.Message = "Waiting for game-owned host readiness before joining."; }
                 }
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SocketException or InvalidOperationException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SocketException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
                 foreach (var s in g.Sessions) { s.LatencyRelay?.Dispose(); s.Child?.Dispose(); s.Audit?.Dispose(); }
-                artifact.Dispose(); g.StartupCancellation.Dispose();
+                artifact.Dispose(); g.StartupCancellation.Dispose(); g.Job?.Dispose();
                 return new(null, "Streaming ownership history could not be created. No player was started.", 409);
             }
             lock (gate)
@@ -276,25 +290,35 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         var info = new ProcessStartInfo(artifact.ExecutablePath) { WorkingDirectory = Path.GetDirectoryName(artifact.ExecutablePath)!,
             UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Normal,
             RedirectStandardOutput = true, RedirectStandardError = true };
+        var soak = s.Group.SoakSeed.HasValue;
+        if (soak)
+        {
+            info.ArgumentList.Add("-batchmode");
+            info.ArgumentList.Add("-nographics");
+            info.ArgumentList.Add("-arena-test-input");
+        }
         foreach (var argument in new[] { "-screen-fullscreen", "0", "-screen-width", s.Width.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-screen-height", s.Height.ToString(System.Globalization.CultureInfo.InvariantCulture), "-logFile", "-" }) info.ArgumentList.Add(argument);
+            "-screen-height", s.Height.ToString(System.Globalization.CultureInfo.InvariantCulture), "-logFile", soak ? Path.Combine(s.StoragePath, "player.log") : "-" }) info.ArgumentList.Add(argument);
         info.Environment["PLAYTESTOPS_STREAM_CONFIG"] = JsonSerializer.Serialize(new { sessionId = s.Id, instanceId = s.InstanceId,
-            origin = s.Origin, token = s.Token, width = s.Width, height = s.Height, frameRate = 30, maxBitrateKbps = 6000, diagnostics = s.Diagnostics });
+            origin = s.Origin, token = s.Token, width = s.Width, height = s.Height, frameRate = 30, maxBitrateKbps = 6000, diagnostics = s.Diagnostics, soak });
         // Prevent inherited profile state from changing a legacy single-player launch.
         info.Environment.Remove("PLAYTESTOPS_ARENA_CONFIG");
         if (s.Group.Profile == "arena-kcp")
             info.Environment["PLAYTESTOPS_ARENA_CONFIG"] = JsonSerializer.Serialize(new { protocolVersion = 1,
                 groupId = s.Group.Id, sessionId = s.Id, instanceId = s.InstanceId, role = s.Role, index = s.Index,
-                playerCount = s.Group.Sessions.Count, address = "127.0.0.1", port = s.LatencyRelay?.LocalPort ?? s.Group.Port, storagePath = s.StoragePath });
+                playerCount = s.Group.Sessions.Count, address = "127.0.0.1", port = s.LatencyRelay?.LocalPort ?? s.Group.Port, storagePath = s.StoragePath,
+                soak, seed = s.Group.SoakSeed.GetValueOrDefault() });
         info.Environment.Remove("PLAYTESTOPS_STEAM_CONFIG");
         try
         {
-            s.Child = StreamingOwnedProcess.Start(info);
+            s.Child = s.Group.Job is null ? StreamingOwnedProcess.Start(info) : s.Group.Job.Start(info);
+            s.ProcessId = s.Child.Id;
+            if (s.Child is StreamingOwnedProcess owned && soak) s.ProcessStartedUtc = owned.ProcessStartedUtc;
             s.Started = true;
             s.StartedAt = DateTimeOffset.UtcNow; s.State = "Starting"; s.Message = "Waiting for the owned player runtime.";
             Log(s, "Info", "Started the approved player; waiting for runtime readiness.");
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             s.State = "Failed"; s.Message = "Windows could not start the approved player."; s.Exited = true;
             Log(s, "Error", s.Message); s.Audit?.Dispose(); s.Child?.Dispose(); s.Token = "";
@@ -396,12 +420,34 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
             await Task.WhenAll(g.Sessions.Select(s => s.Launch));
             await Task.WhenAll(g.Sessions.Select(s => s.Completion));
         }
+        catch (Exception ex)
+        {
+            lock (gate) g.Failure ??= "Player lifecycle failed: " + ex.GetBaseException().Message;
+            throw;
+        }
         finally
         {
-            foreach (var session in g.Sessions)
-                if (session.LatencyRelay is not null) await session.LatencyRelay.DisposeAsync();
+            // Failed Unity peers may have already exited. Keep the artifact and relays
+            // reserved until the coordinator has persisted its verdict and requested cleanup.
+            if (g.ReleaseAfterReport is not null) await g.ReleaseAfterReport.Task;
+            await ReleaseGroupResourcesAsync(g);
         }
-        g.Artifact.Dispose(); g.StartupCancellation.Dispose();
+    }
+
+    private static async Task ReleaseGroupResourcesAsync(Group g)
+    {
+        // These handles must close even if a relay or OS cleanup call faults.
+        using var cancellation = g.StartupCancellation;
+        using var artifact = g.Artifact;
+        using var job = g.Job;
+        try
+        {
+            await Task.WhenAll(g.Sessions.Select(async session =>
+            {
+                if (session.LatencyRelay is not null) await session.LatencyRelay.DisposeAsync();
+            }));
+        }
+        finally { if (job is not null) await job.FinishAsync(); }
     }
 
     public async Task<StreamingResult> StopGroupAsync(CancellationToken ct)
@@ -411,6 +457,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         {
             Group? g; lock (gate) g = group;
             if (g is null) return new(null, "Streaming group not found.", 404);
+            if (g.SoakSeed.HasValue && !g.SoakReleased) return new(null, "Cancel this run from the Soak dashboard.", 409);
             await StopChildrenAsync(g, null);
             // The startup task cannot launch a child after Stopping is set.
             await g.Startup;
@@ -424,6 +471,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         lock (gate)
         {
             g.Stopping = true;
+            if (failure is not null) g.Failure ??= failure;
             if (g.Sessions.Any(s => !s.Exited) && !g.StartupCancellation.IsCancellationRequested) g.StartupCancellation.Cancel();
             pendingController = null;
         }
@@ -440,6 +488,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
             {
                 s = group?.Sessions.FirstOrDefault(s => s.Id == sessionId);
                 if (s is null) return new(null, "Streaming session not found.", 404);
+                if (s.Group.SoakSeed.HasValue && !s.Group.SoakReleased) return new(null, "Cancel this run from the Soak dashboard.", 409);
                 if (s.Exited) return new(View(s), null);
             }
             // Losing a peer during initial readiness invalidates the launch as a group.
@@ -455,7 +504,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
         lock (gate)
         {
             var s = group?.Sessions.FirstOrDefault(s => s.Id == sessionId);
-            if (s is null || s.Exited || s.Stopping || !s.Ready || s.Viewer is not null ||
+            if (s is null || s.Group.SoakSeed.HasValue || s.Exited || s.Stopping || !s.Ready || s.Viewer is not null ||
                 (s.GrantHash is not null && s.GrantExpires > DateTimeOffset.UtcNow)) return null;
             var token = NewToken(); s.GrantHash = Hash(token); s.GrantExpires = DateTimeOffset.UtcNow.AddSeconds(15);
             return new(s.Id, s.InstanceId, token, $"/api/streaming/viewer/{s.Id}/{s.InstanceId}", s.GrantExpires, []);
@@ -604,7 +653,7 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
             if (Number(m, "width", 320, 1920) != s.Width || Number(m, "height", 180, 1080) != s.Height)
                 throw new InvalidDataException("The capture resolution does not match the requested player size.");
             s.Ready = true; s.LastHeartbeat = DateTimeOffset.UtcNow; s.State = "Ready";
-            s.Message = "Player runtime is ready for a local viewer.";
+            s.Message = s.Group.SoakSeed.HasValue ? "Unattended player runtime is ready." : "Player runtime is ready for a local viewer.";
             CompleteReadiness(s);
             Log(s, "Info", s.Message); return;
         }
@@ -892,7 +941,17 @@ public sealed class StreamingSupervisor(StreamingArtifactValidator artifacts, IW
     {
         lock (gate) shuttingDown = true;
         await lifecycle.WaitAsync(CancellationToken.None);
-        try { Group? g; lock (gate) g = group; if (g is not null) { await StopChildrenAsync(g, null); await g.Startup; } }
+        try
+        {
+            Group? g; lock (gate) g = group;
+            if (g is not null)
+            {
+                g.ReleaseAfterReport?.TrySetResult();
+                await StopChildrenAsync(g, null);
+                await g.Startup;
+                if (g.SoakSeed.HasValue) await g.Completion.WaitAsync(ct);
+            }
+        }
         finally { lifecycle.Release(); }
         await base.StopAsync(ct);
     }

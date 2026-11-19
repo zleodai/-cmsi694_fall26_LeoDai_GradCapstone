@@ -40,11 +40,11 @@ internal static class MultistreamChecks
         foreach (var source in Directory.GetFiles(Path.GetDirectoryName(executable)!))
             File.Copy(source, Path.Combine(build.OutputPath, Path.GetFullPath(source) == Path.GetFullPath(executable) ? "Player.exe" : Path.GetFileName(source)));
         var buildGuid = Guid.NewGuid().ToString("N");
-        async Task Marker(bool arena)
+        async Task Marker(bool arena, bool soak = false)
         {
             await File.WriteAllTextAsync(Path.Combine(build.OutputPath, StreamingProtocol.CapabilityFile), JsonSerializer.Serialize(new {
                 protocolVersion = 1, packageVersion = "0.1.0", buildGuid, capture = "framebuffer", input = "input-system", transport = "webrtc",
-                launchProfiles = arena ? new[] { "arena-kcp" } : Array.Empty<string>() }));
+                launchProfiles = soak ? new[] { "arena-kcp", StreamingSupervisor.SoakProfile } : arena ? new[] { "arena-kcp" } : Array.Empty<string>() }));
             var entries = Directory.GetFiles(build.OutputPath).Where(path => path != build.ManifestPath).Select(path => new {
                 path = Path.GetFileName(path), bytes = new FileInfo(path).Length, sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) }).ToArray();
             await File.WriteAllTextAsync(build.ManifestPath, JsonSerializer.Serialize(new { protocolVersion = 1, buildId = build.Id, result = "Succeeded", totalErrors = 0,
@@ -302,6 +302,11 @@ internal static class MultistreamChecks
         await File.WriteAllTextAsync(Path.Combine(scratch, "App_Data", "Streaming", failedPeer.GroupId!, failedPeer.InstanceId!, "exit-now"), "exit");
         await Until(() => !supervisor.IsBuildInUse(build.Id), "unexpected peer exit cleanup");
         check(supervisor.Snapshots().All(s => s.Exited), "an unexpected Arena peer exit stops the entire owned group");
+
+        var missing = await supervisor.StartSoakAsync(Guid.NewGuid().ToString("N"), build.Id, 2, 17, address, CancellationToken.None);
+        check(missing.StatusCode == 400 && missing.Error != null, "legacy KCP builds cannot silently run idle as soak players");
+        await Marker(true, true);
+        await SoakRunnerChecks.VerifyGroup(supervisor, build.Id, address, scratch, check);
 
         await Post("/api/streaming/start", Launch(4));
         await Until(() => supervisor.Snapshots().All(s => s.GameReady), "shutdown fixture readiness");

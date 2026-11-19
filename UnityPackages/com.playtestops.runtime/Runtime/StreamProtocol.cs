@@ -15,6 +15,7 @@ namespace PlaytestOps.RuntimeStreaming
         public int frameRate;
         public int maxBitrateKbps;
         public bool diagnostics;
+        public bool soak;
 
         internal static bool TryRead(string json, out StreamConfig config)
         {

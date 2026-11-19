@@ -16,6 +16,22 @@ using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Streaming;
 
+if (args is ["--soak-job-owner", var receipt])
+{
+    await SoakRunnerChecks.RunJobOwner(receipt);
+    return;
+}
+if (args is ["--soak-wait"])
+{
+    await Task.Delay(TimeSpan.FromMinutes(2));
+    return;
+}
+if (args is ["--soak-wait-with-child", var childReceipt])
+{
+    await SoakRunnerChecks.RunHelperParent(childReceipt);
+    return;
+}
+
 var checks = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); Console.WriteLine("PASS " + name); checks++; }
 var scratch = Path.Combine(Path.GetTempPath(), "PlaytestOps-stream-backend-" + Guid.NewGuid().ToString("N"));
@@ -133,6 +149,7 @@ try
     await SteamLauncherChecks.Run(scratch, Check);
     await SteamLifecycleChecks.Run(Check);
     await KcpLatencyChecks.Run(Check);
+    if (OperatingSystem.IsWindows()) await SoakRunnerChecks.VerifyCrashCleanup(scratch, Check);
     if (args.Length == 2 && args[0] == "--fixture")
         await MultistreamChecks.Run(http, address, token, app.Services, scratch, Path.GetFullPath(args[1]), Check);
     Console.WriteLine($"Passed {checks} backend checks using isolated HTTP, WebSocket, UDP and owned-process fixtures; no Unity player, WebRTC video, KCP game, or input path was exercised.");

@@ -95,7 +95,7 @@ namespace PlaytestOps.RuntimeStreaming
 #if !ENABLE_INPUT_SYSTEM
                 throw new InvalidOperationException();
 #else
-                if (Application.platform != RuntimePlatform.WindowsPlayer || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                if (Application.platform != RuntimePlatform.WindowsPlayer || (!config.soak && SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null))
                     throw new InvalidOperationException();
                 oldRunInBackground = Application.runInBackground;
                 Application.runInBackground = true;
@@ -104,6 +104,11 @@ namespace PlaytestOps.RuntimeStreaming
                 signaling = new RuntimeSignaling();
                 signaling.Connect(config.SocketUri, config.token);
                 config.token = null;
+                if (config.soak)
+                {
+                    SoakDiagnostics.Source = gameLogs;
+                    return;
+                }
                 input = new RuntimeInput(config, SendInputReply);
                 StartCoroutine(Guard(InitializeCapture(), "capture.initialization_failed"));
 #endif
@@ -182,7 +187,7 @@ namespace PlaytestOps.RuntimeStreaming
                 }
                 if (signaling == null) return;
                 if (signaling.Failure != null) { Fail(signaling.Failure); return; }
-                if (!signaling.Connected || video == null || framesCaptured == 0)
+                if (!signaling.Connected || (!config.soak && (video == null || framesCaptured == 0)))
                 {
                     cursorIntentSent = false;
                     return;
@@ -190,11 +195,11 @@ namespace PlaytestOps.RuntimeStreaming
                 if (!started)
                 {
                     started = true;
-                    Send(new SignalMessage { type = "runtime.ready", width = Screen.width, height = Screen.height });
-                    Log("info", "Runtime ready: framebuffer capture; WebRTC 3.0.0; dedicated Input System devices.");
+                    Send(new SignalMessage { type = "runtime.ready", width = config.width, height = config.height });
+                    Log("info", config.soak ? "Unattended soak runtime ready." : "Runtime ready: framebuffer capture; WebRTC 3.0.0; dedicated Input System devices.");
                 }
                 var mouseLockRequested = StreamingInput.MouseLockRequested;
-                if (!cursorIntentSent || mouseLockRequested != lastMouseLockRequested)
+                if (!config.soak && (!cursorIntentSent || mouseLockRequested != lastMouseLockRequested))
                 {
                     Send(new SignalMessage { type = "runtime.cursor", mouseLockRequested = mouseLockRequested });
                     lastMouseLockRequested = mouseLockRequested;
@@ -232,8 +237,8 @@ namespace PlaytestOps.RuntimeStreaming
                 if (now >= nextHeartbeat)
                 {
                     nextHeartbeat = now + 1;
-                    Send(new SignalMessage { type = "runtime.heartbeat", width = Screen.width, height = Screen.height,
-                        framesCaptured = framesCaptured, lastInputSeq = input.LastAppliedSequence, lastDiagnosticId = input.LastDiagnosticId });
+                    Send(new SignalMessage { type = "runtime.heartbeat", width = config.width, height = config.height,
+                        framesCaptured = framesCaptured, lastInputSeq = input?.LastAppliedSequence ?? 0, lastDiagnosticId = input?.LastDiagnosticId ?? 0 });
                 }
                 if (peer != null && peer.ConnectionState != RTCPeerConnectionState.Connected && now > peerDeadline)
                 { input.Revoke(); ClosePeer(); Log("warning", "peer.negotiation_timeout"); return; }
@@ -248,6 +253,7 @@ namespace PlaytestOps.RuntimeStreaming
 
         private void HandleSignal(SignalMessage message)
         {
+            if (config.soak && message.type != "session.stop") return;
             switch (message.type)
             {
                 case "viewer.ready":
@@ -284,7 +290,7 @@ namespace PlaytestOps.RuntimeStreaming
                 case "viewer.closed": input.Revoke(); ClosePeer(); break;
                 case "session.stop":
                     stopping = true;
-                    input.Revoke();
+                    input?.Revoke();
                     StartCoroutine(FinishStop(true));
                     break;
             }
@@ -516,6 +522,7 @@ namespace PlaytestOps.RuntimeStreaming
             if (cleaned) return;
             cleaned = stopping = true;
             StreamingInput.Active = false;
+            if (SoakDiagnostics.Source == gameLogs) SoakDiagnostics.Source = null;
             try { gameLogs?.Dispose(); } catch { }
             gameLogs = null;
             StopAllCoroutines();

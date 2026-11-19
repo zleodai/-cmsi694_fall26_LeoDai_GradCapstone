@@ -11,8 +11,18 @@ public sealed class StreamingArtifact(string executablePath, string projectName,
     public string ExecutablePath { get; } = executablePath;
     public string ProjectName { get; } = projectName;
     public bool SupportsArenaKcp { get; init; }
+    public bool SupportsSoak { get; init; }
     public bool SupportsArenaSteam { get; init; }
-    public void Dispose() { foreach (var pin in pins) pin.Dispose(); }
+    public void Dispose()
+    {
+        List<Exception>? errors = null;
+        foreach (var pin in pins)
+        {
+            try { pin.Dispose(); }
+            catch (IOException ex) { (errors ??= []).Add(ex); }
+        }
+        if (errors is not null) throw new AggregateException("One or more approved build pins could not be released.", errors);
+    }
 }
 
 public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
@@ -141,7 +151,8 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
                     throw new InvalidDataException("This Steam playtest requires its approved App ID 480.");
             }
             return new StreamingArtifact(executable, build.ProjectName, pins) {
-                SupportsArenaKcp = HasProfile(marker.RootElement, "arena-kcp"), SupportsArenaSteam = steam };
+                SupportsArenaKcp = HasProfile(marker.RootElement, "arena-kcp"), SupportsArenaSteam = steam,
+                SupportsSoak = HasProfile(marker.RootElement, StreamingSupervisor.SoakProfile) };
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException or OperationCanceledException)
         {

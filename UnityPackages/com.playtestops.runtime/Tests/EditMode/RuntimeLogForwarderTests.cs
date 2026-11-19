@@ -16,6 +16,18 @@ namespace PlaytestOps.RuntimeStreaming.Tests
         [TearDown]
         public void TearDown() => forwarder.Dispose();
 
+        [Test]
+        public void SoakErrorSummaryRetainsCountAndRedactedExemplarAfterOverflow()
+        {
+            for (int i = 0; i < 256; i++) forwarder.Receive("info", "", LogType.Log);
+            forwarder.Receive("First", "", LogType.Assert);
+            forwarder.Receive("Latest " + RuntimeToken, "", LogType.Exception);
+            forwarder.ReadErrorSummary(out int count, out int dropped, out string last);
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(dropped, Is.EqualTo(2));
+            Assert.That(last, Is.EqualTo("Latest [REDACTED]"));
+        }
+
         [TestCase(LogType.Log, "info")]
         [TestCase(LogType.Warning, "warning")]
         [TestCase(LogType.Error, "error")]
