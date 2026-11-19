@@ -116,6 +116,15 @@ internal static class SoakRunnerChecks
             check(receipt is { ResourcesReleased: true, Failure: not null } && receipt.Participants.All(p => p.Exited),
                 "cleanup receipt includes every process even when one player failed");
         }
+        var retryId = Guid.NewGuid().ToString("N");
+        check((await supervisor.StartSoakAsync(retryId, build, 2, 17, origin, CancellationToken.None)).Error == null,
+            "same approved build can immediately start a new soak after cleanup");
+        await Until(() => supervisor.Snapshots().All(s => s.GameReady), "unresponsive fixture readiness");
+        var host = supervisor.Snapshots()[0];
+        File.WriteAllText(Path.Combine(scratch, "App_Data", "Streaming", retryId, host.InstanceId!, "fixture-ignore-stop"), "ignore");
+        var escalated = await supervisor.StopSoakAsync(retryId, CancellationToken.None);
+        check(escalated is { ResourcesReleased: true } && escalated.Participants.All(p => p.Exited) &&
+            escalated.Participants[0].ExitCode is not (null or 0), "unresponsive player is terminated and verified before release");
     }
 
     private static async Task Until(Func<bool> condition, string description)

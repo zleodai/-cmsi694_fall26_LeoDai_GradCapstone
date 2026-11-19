@@ -116,7 +116,9 @@ try
                     while (File.Exists(Path.Combine(storage, "hold-release"))) await Task.Delay(20, deadline.Token);
                 }
                 await Send("control.released", new() { ["leaseId"] = lease }); break;
-            case "session.stop": return;
+            case "session.stop":
+                if (storage is not null && File.Exists(Path.Combine(storage, "fixture-ignore-stop"))) break;
+                return;
         }
     }
 }

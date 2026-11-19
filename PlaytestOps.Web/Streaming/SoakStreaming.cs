@@ -53,12 +53,27 @@ public sealed partial class StreamingSupervisor
             Group? active;
             lock (gate) active = group is { SoakSeed: not null } g && g.Id == runId ? g : null;
             if (active is null) return null;
-            active.ReleaseAfterReport!.TrySetResult();
             try { await StopChildrenAsync(active, null); }
             catch (Exception ex)
             {
                 lock (gate) active.Failure ??= "Soak stop failed: " + ex.GetBaseException().Message;
             }
+            try
+            {
+                bool stillRunning;
+                lock (gate) stillRunning = active.Sessions.Any(s => s.Started && !s.Exited);
+                // Graceful stop and exact-PID fallback were already attempted. Terminating
+                // the owned job covers remaining roots or helpers before waiting for exit.
+                if (stillRunning && !active.ReleaseAfterReport!.Task.IsCompleted)
+                    await active.Job!.FinishAsync();
+            }
+            catch (Win32Exception ex)
+            {
+                lock (gate) active.Failure ??= "Windows could not confirm process termination: " + ex.Message;
+                // Closing our final job handle independently enforces kill-on-close.
+                active.Job!.Dispose();
+            }
+            finally { active.ReleaseAfterReport!.TrySetResult(); }
             try { await active.Completion.WaitAsync(ct); }
             catch (Exception ex) when (active.Completion.IsFaulted)
             {

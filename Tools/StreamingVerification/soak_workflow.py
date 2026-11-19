@@ -212,6 +212,13 @@ def run(web_exe, fixture_exe):
         report = summary(normal)
         require(report["verdict"] == "Passed" and report["cleanupOutcome"] == "Released", f"Unexpected normal verdict: {report}")
         assert_exited(normal, 2)
+        player = scratch / "Builds" / "PlaytestOps" / build / "Player.exe"
+        with player.open("r+b"):
+            pass
+        for receipt in (scratch / "App_Data" / "Streaming" / normal).glob("*/fixture.json"):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                probe.bind(("127.0.0.1", json.loads(receipt.read_text())["port"]))
         require(len(json.dumps(report).encode()) < 2048, "Normal proof summary exceeds 2 KiB")
         print(json.dumps(dict(verified=["validation", "idempotency", "crash recovery", "cancel", "fault", "five-minute pass"],
                               summary=report, evidence=str(scratch))))
