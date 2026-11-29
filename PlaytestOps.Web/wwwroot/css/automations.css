@@ -1,0 +1,47 @@
+.automation-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+    align-items: start;
+    gap: 20px;
+    margin-top: 16px;
+}
+
+.automation-grid h2 { font-size: 1.25rem; margin: 0; }
+.automation-grid h3 { font-size: 1rem; margin: 16px 0 0; }
+.automation-heading, .automation-buttons, .automation-summary {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+.automation-heading, .automation-summary { justify-content: space-between; }
+.automation-list, .automation-steps { list-style: none; margin: 0; padding: 0; }
+.automation-list > li { border-top: 1px solid var(--border); padding: 12px 0; }
+.automation-list:not(:empty) { margin-top: 14px; }
+.automation-meta, .automation-message { color: var(--text-muted); overflow-wrap: anywhere; }
+.automation-message { margin: 8px 0 0; }
+.automation-message:empty { margin: 0; }
+.automation-status { font-size: .875rem; font-weight: 600; }
+.automation-form, .automation-editor-step { min-width: 0; }
+.automation-form { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
+.automation-form legend { float: none; margin: 0; font-size: 1.05rem; font-weight: 600; }
+.automation-form .form-label, .automation-form .form-check, .automation-buttons { margin-top: 10px; }
+.automation-editor-step {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    margin: 10px 0;
+}
+.automation-editor-step .automation-buttons { margin-top: 12px; }
+.automation-list summary, .automation-result-steps summary { cursor: pointer; overflow-wrap: anywhere; }
+.automation-summary { display: inline-flex; width: calc(100% - 1.25rem); vertical-align: top; }
+.automation-summary > span { min-width: 0; }
+.automation-run-body { margin-top: 8px; }
+.automation-result-steps { padding-inline-start: 1.5rem; margin-top: 10px; }
+.automation-result-steps > li { margin: 8px 0; }
+.automation-step-message { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.automation-links { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+
+@media (max-width: 850px) {
+    .automation-grid { grid-template-columns: minmax(0, 1fr); }
+}
