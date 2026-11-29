@@ -97,7 +97,6 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         var revision = RevisionIdentity(context);
         var output = Path.Combine(context.Binding.Workspace, "Builds", "PlaytestOps", buildId);
         var logPath = Path.Combine(context.EvidenceDirectory, "unity-build.log");
-        var manifestPath = Path.Combine(output, "build-manifest.json");
         var reportUrl = $"/Builds/{buildId}";
 
         await using var scope = scopes.CreateAsyncScope();
@@ -114,17 +113,24 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
 
         if (Directory.Exists(output) || File.Exists(output) || File.Exists(logPath))
             return new(false, "This step already has build output or evidence. A new run is required.");
+        using var isolated = await PipelineBuildWorkspace.CreateAsync(context.Binding.Workspace, ct);
+        var isolatedOutput = Path.Combine(isolated.ProjectPath, "Builds", "PlaytestOps", buildId);
+        var isolatedManifest = Path.Combine(isolatedOutput, "build-manifest.json");
         var requestedAt = DateTime.UtcNow;
-        var exitCode = await RunUnityAsync(context.Binding, logPath,
+        var exitCode = await RunUnityAsync(context.Binding with { Workspace = isolated.ProjectPath }, logPath,
             ["-nographics", "-quit", "-buildTarget", "Win64", "-executeMethod",
              "PlaytestOps.Editor.WindowsBuildExecution.BuildForPipeline", "-playtestOpsBuildId", buildId,
              "-playtestOpsSourceRevision", revision], ct);
 
-        if (File.Exists(manifestPath))
-            File.Copy(manifestPath, Path.Combine(context.EvidenceDirectory, "build-manifest.json"));
-        if (exitCode != 0 || !File.Exists(manifestPath))
+        if (File.Exists(isolatedManifest))
+        {
+            StreamingArtifactValidator.CheckOrdinaryPath(isolatedManifest);
+            File.Copy(isolatedManifest, Path.Combine(context.EvidenceDirectory, "build-manifest.json"));
+        }
+        if (exitCode != 0 || !File.Exists(isolatedManifest))
             return new(false, $"Unity exited with code {exitCode} without a confirmed Windows64 player. See the build log.");
 
+        isolated.Publish(isolatedOutput, output, ct);
         var registered = await builds.RegisterPipelineBuildAsync(context.Binding.ProjectId, context.Binding.Workspace,
             buildId, revision, requestedAt, ct);
         return registered.Error is not null
