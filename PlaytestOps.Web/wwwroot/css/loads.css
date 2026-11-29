@@ -1,0 +1,48 @@
+.container:has(.load-workspace) {
+    max-width: none;
+    padding-inline: clamp(1rem, 2vw, 3rem);
+}
+
+.load-workspace,
+#load-report {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.load-workspace .vcs-card {
+    margin: 0;
+}
+
+.load-back {
+    justify-self: start;
+}
+
+.load-stage-table {
+    min-width: 64rem;
+    table-layout: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.load-stage-table :is(th, td) {
+    overflow-wrap: break-word;
+}
+
+.load-stage-table :is(th, td):first-child {
+    width: auto;
+}
+
+.load-stage-table :is(th, td):last-child {
+    min-width: 12rem;
+}
+
+.load-stage-table .soak-result[data-state="Threshold exceeded"],
+.load-stage-table .soak-result[data-state="Workload not achieved"] {
+    color: var(--error-text);
+    background: var(--error-background);
+}
+
+.load-stage-table .soak-result[data-state="Insufficient data"] {
+    color: var(--warning-text);
+    background: var(--warning-background);
+}

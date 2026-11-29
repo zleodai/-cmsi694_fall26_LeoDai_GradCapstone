@@ -1,0 +1,15 @@
+# PlaytestOps KCP Arena Load
+
+Import **PlaytestOps KCP Arena Load** from the runtime package's Samples tab into **PlaytestOps Test**. Build the Windows KCP profile with the authored ArenaLobby first and ArenaGame included. PlaytestOps uses the rebuilt player's capability marker to offer a load run. A load-capable build continues to use the normal arena lobby when launched without the load configuration.
+
+Use the dashboard to choose total concurrent players including the playable host. For example, eight players means one local host player and seven KCP clients. All four tiers from four to 32 use the same gameplay session and add players at each transition. The sample advertises up to 128 total players because its authored arena and spawn grid support that many slots by design. Live capacity depends on the workload, server, and client generator resources.
+
+### Components
+
+- **ArenaLoadDriver** creates one participant from the launcher-provided `PLAYTESTOPS_LOAD_CONFIG` in a built player. It owns the local startup, repeatable workload and observation file. It uses the authored lobby's KCP transport, online scene and gameplay prefab, then replaces the idle room manager at runtime. With an owned gameplay avatar, it publishes readiness and waits for its instance's `soak-start` release marker. The driver calls the avatar's opted-in test input method from the fixed update loop. It records the actual accepted input and shot counters from the replicated player, reads timestamped client RTT and runtime errors, and writes `soak-state.json` under the run-owned instance directory. It clears its input and unsubscribes from Mirror diagnostics when destroyed.
+- **Configuration** is the launch record with run/session/instance IDs, host or client role, index, initial and peak counts, loopback KCP endpoint, instance storage path and workload seed. The driver validates it before opening a session. Peak count configures the server's connection limit.
+- **Observation** holds participant readiness and connection state, activity counters, diagnostics and fresh client RTT. The host also reports the number of server-ready connections with owned gameplay avatars. The runtime writes observations by replacing the previous complete file.
+- **ArenaLoadNetworkManager** owns gameplay admission on the host. Its ordinary Mirror scene handshake admits newcomers directly to the active ArenaGame scene. It instantiates the authored, server-authoritative ArenaPlayer prefab at a clear position on the arena floor and tracks the connection's slot until disconnect. On going offline, it clears its spawn and ownership records.
+- **ArenaLoadCapability** adds `arena-load-v1` and `loadMaxPlayers` to the Windows build marker after the arena build callback has declared `arena-kcp`. Its integer limit identifies the fixture's configured capability.
+
+The sample implements a local KCP fixture. Each client is a real Unity player process. Headless capacity runs exercise networking and simulation without framebuffer capture. A result applies to the build, workload, and machines named in its report.

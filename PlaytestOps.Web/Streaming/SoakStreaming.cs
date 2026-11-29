@@ -12,7 +12,8 @@ public sealed record SoakPlayerSnapshot(string InstanceId, int Index, string Rol
 
 public sealed record SoakGameSnapshot(DateTimeOffset Utc, bool Ready, bool Connected, int Cycles,
     long AcceptedInputs, long Shots, int Errors, int Disconnects, string? LastError, double? RttMs,
-    int DroppedEvents, string? LastDisconnect, DateTimeOffset? RttUtc, uint? CheckpointHash);
+    int DroppedEvents, string? LastDisconnect, DateTimeOffset? RttUtc, uint? CheckpointHash, int? PlayerCount = null,
+    int? AttemptedInputs = null, int? ServerTickRate = null, double? ServerNetworkUpdateMs = null);
 
 public sealed partial class StreamingSupervisor
 {
@@ -27,14 +28,14 @@ public sealed partial class StreamingSupervisor
 
     public SoakGroupSnapshot? ReadSoak(string runId)
     {
-        lock (gate) return group is { SoakSeed: not null } active && active.Id == runId ? SoakView(active) : null;
+        lock (gate) return group is { SoakSeed: not null, LoadPeakPlayerCount: null } active && active.Id == runId ? SoakView(active) : null;
     }
 
     public bool BeginSoakActivity(string runId)
     {
         lock (gate)
         {
-            if (group is not { SoakSeed: not null, Stopping: false } active || active.Id != runId) return false;
+            if (group is not { SoakSeed: not null, LoadPeakPlayerCount: null, Stopping: false } active || active.Id != runId) return false;
             if (active.ActivityStarted) return true;
             if (active.Sessions.Any(session => !session.Ready || !session.GameReady || session.Exited ||
                 ReadSoakGame(session) is not { Ready: true, Connected: true })) return false;
@@ -45,18 +46,20 @@ public sealed partial class StreamingSupervisor
         }
     }
 
-    public async Task<SoakGroupSnapshot?> StopSoakAsync(string runId, CancellationToken ct)
+    public Task<SoakGroupSnapshot?> StopSoakAsync(string runId, CancellationToken ct) => StopUnattendedAsync(runId, false, ct);
+
+    private async Task<SoakGroupSnapshot?> StopUnattendedAsync(string runId, bool load, CancellationToken ct)
     {
         await lifecycle.WaitAsync(ct);
         try
         {
             Group? active;
-            lock (gate) active = group is { SoakSeed: not null } g && g.Id == runId ? g : null;
+            lock (gate) active = group is { SoakSeed: not null } g && g.Id == runId && g.LoadPeakPlayerCount.HasValue == load ? g : null;
             if (active is null) return null;
             try { await StopChildrenAsync(active, null); }
             catch (Exception ex)
             {
-                lock (gate) active.Failure ??= "Soak stop failed: " + ex.GetBaseException().Message;
+                lock (gate) active.Failure ??= "Stopping the test failed: " + ex.GetBaseException().Message;
             }
             try
             {
@@ -77,7 +80,7 @@ public sealed partial class StreamingSupervisor
             try { await active.Completion.WaitAsync(ct); }
             catch (Exception ex) when (active.Completion.IsFaulted)
             {
-                lock (gate) active.Failure ??= "Soak cleanup could not be confirmed: " + ex.GetBaseException().Message;
+                lock (gate) active.Failure ??= "Test cleanup could not be confirmed: " + ex.GetBaseException().Message;
             }
             lock (gate)
             {
@@ -138,9 +141,17 @@ public sealed partial class StreamingSupervisor
                 rttUtc = pong;
             }
             uint? checkpoint = m.TryGetProperty("checkpointHash", out var hash) && hash.TryGetUInt32(out var value) ? value : null;
+            int? playerCount = m.TryGetProperty("playerCount", out var roster) && roster.ValueKind == JsonValueKind.Number &&
+                roster.TryGetInt32(out var observedCount) && observedCount >= 0 ? observedCount : null;
+            var load = session.Group.LoadPeakPlayerCount.HasValue;
+            double? updateDuration = load && session.Index == 0 && m.TryGetProperty("serverNetworkUpdateMs", out var update) &&
+                update.ValueKind == JsonValueKind.Number && update.TryGetDouble(out var duration) && double.IsFinite(duration) && duration >= 0
+                ? duration : null;
             return new(utc, m.GetProperty("ready").GetBoolean(), connected, Number(m, "cycles", 0, int.MaxValue), accepted, shots,
                 Number(m, "errors", 0, int.MaxValue), Number(m, "disconnects", 0, int.MaxValue), Text(m, "lastError", 2000, true),
-                rtt, OptionalNumber(m, "droppedEvents", 0, int.MaxValue) ?? 0, Text(m, "lastDisconnect", 2000, true), rttUtc, checkpoint);
+                rtt, OptionalNumber(m, "droppedEvents", 0, int.MaxValue) ?? 0, Text(m, "lastDisconnect", 2000, true), rttUtc, checkpoint,
+                playerCount, load ? OptionalNumber(m, "attemptedInputs", 0, int.MaxValue) : null,
+                load && session.Index == 0 ? OptionalNumber(m, "serverTickRate", 0, int.MaxValue) : null, updateDuration);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
             InvalidOperationException or KeyNotFoundException or FormatException or OverflowException) { return null; }

@@ -9,7 +9,9 @@ using var config = JsonDocument.Parse(Environment.GetEnvironmentVariable("PLAYTE
 var stream = config.RootElement;
 var sessionId = stream.GetProperty("sessionId").GetString()!;
 var instanceId = stream.GetProperty("instanceId").GetString()!;
-var arenaText = Environment.GetEnvironmentVariable("PLAYTESTOPS_ARENA_CONFIG");
+var loadText = Environment.GetEnvironmentVariable("PLAYTESTOPS_LOAD_CONFIG");
+var arenaText = loadText ?? Environment.GetEnvironmentVariable("PLAYTESTOPS_ARENA_CONFIG");
+var loadFixture = !string.IsNullOrEmpty(loadText);
 using var arenaDocument = string.IsNullOrEmpty(arenaText) ? null : JsonDocument.Parse(arenaText);
 var arena = arenaDocument?.RootElement;
 var role = arena?.GetProperty("role").GetString() ?? "single";
@@ -19,9 +21,9 @@ using var socket = new ClientWebSocket();
 socket.Options.SetRequestHeader("Authorization", "Bearer " + stream.GetProperty("token").GetString());
 var origin = new Uri(stream.GetProperty("origin").GetString()!);
 var uri = new UriBuilder(origin) { Scheme = origin.Scheme == "https" ? "wss" : "ws", Path = $"/api/streaming/runtime/{sessionId}/{instanceId}" }.Uri;
-var simulateSoak = stream.TryGetProperty("soak", out var soakMode) && soakMode.GetBoolean() &&
+var simulateSoak = !loadFixture && stream.TryGetProperty("soak", out var soakMode) && soakMode.GetBoolean() &&
     Environment.GetEnvironmentVariable("PLAYTESTOPS_FIXTURE_SOAK") == "1";
-using var deadline = new CancellationTokenSource(simulateSoak ? TimeSpan.FromMinutes(7) : TimeSpan.FromSeconds(50));
+using var deadline = new CancellationTokenSource(simulateSoak || loadFixture ? TimeSpan.FromMinutes(7) : TimeSpan.FromSeconds(50));
 using var sendGate = new SemaphoreSlim(1, 1);
 async Task Send(string type, Dictionary<string, object?>? fields = null)
 {
@@ -40,6 +42,7 @@ if (arena is { } game)
     var readyUtc = DateTimeOffset.UtcNow;
     File.WriteAllText(Path.Combine(storage!, "fixture.json"), JsonSerializer.Serialize(new { pid = Environment.ProcessId, sessionId, instanceId, role,
         index = game.GetProperty("index").GetInt32(), playerCount = game.GetProperty("playerCount").GetInt32(),
+        initialPlayerCount = loadFixture ? game.GetProperty("initialPlayerCount").GetInt32() : (int?)null,
         port = game.GetProperty("port").GetInt32(), address = game.GetProperty("address").GetString(),
         launchedUtc, readyUtc, storagePath = storage }));
     await Send("runtime.game-ready", new() { ["role"] = role });

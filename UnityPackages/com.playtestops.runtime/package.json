@@ -9,6 +9,11 @@
       "displayName": "PlaytestOps KCP Arena Soak",
       "description": "Repeatable unattended player activity and per-participant metrics for the PlaytestOps Test Mirror arena.",
       "path": "Samples~/KcpArenaSoak"
+    },
+    {
+      "displayName": "PlaytestOps KCP Arena Load",
+      "description": "Late joins and repeatable player workloads for staged capacity runs in the PlaytestOps Test Mirror arena.",
+      "path": "Samples~/KcpArenaLoad"
     }
   ],
   "dependencies": {

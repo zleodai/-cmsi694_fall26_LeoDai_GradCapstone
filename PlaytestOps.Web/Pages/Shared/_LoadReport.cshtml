@@ -1,0 +1,190 @@
+@model PlaytestOps.Web.Pages.LoadDetails
+@using PlaytestOps.Web.Formatting
+@{
+    var run = Model.Run;
+    var config = Model.Configuration;
+    var limits = config.Thresholds;
+    var report = Model.Report;
+    var active = run.State != "Finished";
+    var status = active ? run.State : run.Verdict;
+    var progressUrl = active ? Url.Page("/Loads", "Progress", new { id = run.Id }) : null;
+
+    string Metric(double? value, string unit) => value is double number ? $"{number:0.##}{unit}" : "—";
+    string Player(int index) => index == 0 ? "Host" : $"Client {index}";
+}
+<div id="load-report" hx-get="@progressUrl" hx-trigger="@(active ? "every 5s" : null)" hx-swap="outerHTML">
+    <header class="soak-report-head">
+        <h1>Multiplayer load report</h1>
+        <p class="soak-summary">
+            <strong class="soak-result" data-state="@status">@status</strong>
+            <span>@string.Join(" → ", config.Targets) planned players</span>
+            <span>@config.HoldSeconds s per stage</span>
+        </p>
+        <p class="soak-metadata">
+            Requested @PacificTime.FormatUtc(run.CreatedUtc) · KCP · seed @config.Seed · @(config.GraphicsEnabled ? "Rendered" : "Headless") · Build
+            @if (Model.CanOperate)
+            {
+                <a asp-page="/BuildDetails" asp-route-id="@run.BuildId">@run.BuildId</a>
+            }
+            else
+            {
+                <span>@run.BuildId</span>
+            }
+        </p>
+        @if (!string.IsNullOrEmpty(run.StopReason))
+        {
+            <p>@run.StopReason</p>
+        }
+        @if (Model.CanOperate && run.State is ("Starting" or "Running"))
+        {
+            <form method="post" asp-page="/Loads" asp-page-handler="Cancel" asp-route-id="@run.Id">
+                <button id="load-cancel" type="submit" class="btn btn-outline-secondary">Cancel run</button>
+            </form>
+        }
+        @if (Model.CanOperate && !active)
+        {
+            <a asp-page="/Loads" asp-page-handler="Diagnostics" asp-route-id="@run.Id">Download timestamped diagnostics</a>
+        }
+    </header>
+    <section class="vcs-card" aria-labelledby="load-stages-title">
+        <h2 id="load-stages-title">Stages</h2>
+        @if (report is not null)
+        {
+            <dl class="row g-2 mb-3">
+                <div class="col-6 col-lg-3"><dt>Highest connected</dt><dd class="mb-0">@report.HighestConnected</dd></div>
+                <div class="col-6 col-lg-3"><dt>Highest sustained</dt><dd class="mb-0">@report.HighestSustained</dd></div>
+                <div class="col-6 col-lg-3"><dt>Highest passing</dt><dd class="mb-0">@(report.HighestPassing > 0 ? report.HighestPassing.ToString() : "—")</dd></div>
+                <div class="col-6 col-lg-3"><dt>First failed target</dt><dd class="mb-0">@(report.FirstFailedTarget?.ToString() ?? "—")</dd></div>
+            </dl>
+            @if (!string.IsNullOrEmpty(run.LimitSource))
+            {
+                <p><strong>Limit source</strong> · @run.LimitSource</p>
+            }
+        }
+        <div class="vcs-table-wrap" tabindex="0" aria-label="Per-stage load measurements">
+            <table class="vcs-table load-stage-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Target</th><th scope="col">Roster</th><th scope="col">Measured</th>
+                        <th scope="col">CPU</th><th scope="col">Private memory</th><th scope="col">Worst client p95 RTT</th>
+                        <th scope="col">Confirmed activity</th><th scope="col">Errors</th><th scope="col">Result</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var target in config.Targets)
+                    {
+                        var stage = report?.Stages.FirstOrDefault(stage => stage.Target == target);
+                        var result = stage?.Verdict;
+                        if (string.IsNullOrEmpty(result)) result = stage?.Phase ?? (active ? "Pending" : "Unreached");
+                        <tr>
+                            <th scope="row">@target</th>
+                            <td>
+                                @if (stage is not null && stage.Phase != "Unreached")
+                                {
+                                    <div>@stage.Connected connected</div>
+                                    <div>@stage.Active active</div>
+                                    @if (stage.MinimumReady is int minimumReady)
+                                    {
+                                        <div class="soak-subtle">@minimumReady min. ready during hold</div>
+                                    }
+                                }
+                                else { <span>—</span> }
+                            </td>
+                            <td>
+                                @Metric(stage?.MeasuredSeconds, " s")
+                                @if (stage is { MeasuredSeconds: > 0 })
+                                {
+                                    <div class="soak-subtle">@Metric(stage.CoveragePercent, "%") minimum telemetry coverage</div>
+                                }
+                            </td>
+                            <td>
+                                <div>@Metric(stage?.HostCpuPercent, "%") host</div>
+                                <div class="soak-subtle">@Metric(stage?.GroupCpuPercent, "%") group</div>
+                                @if (stage is { LowestServerTickRate: int tickRate })
+                                {
+                                    <div class="soak-subtle">@tickRate Hz lowest server tick rate</div>
+                                }
+                                @if (stage is { PeakAverageServerNetworkUpdateMs: double updateMs })
+                                {
+                                    <div class="soak-subtle">@Metric(updateMs, " ms") peak sampled average network update</div>
+                                }
+                            </td>
+                            <td>
+                                <div>@Metric(stage?.HostPrivateMiB, " MiB") host</div>
+                                <div class="soak-subtle">@Metric(stage?.GroupPrivateMiB, " MiB") group</div>
+                            </td>
+                            <td>@Metric(stage?.WorstClientP95RttMs, " ms")</td>
+                            <td>
+                                <div>@Metric(stage?.AcceptedInputsPerSecond, "") inputs/s</div>
+                                @if (stage is { AttemptedInputsPerSecond: double attempts })
+                                {
+                                    <div class="soak-subtle">@Metric(attempts, "") attempted inputs/s</div>
+                                }
+                                <div class="soak-subtle">@Metric(stage?.AuthoritativeShotsPerSecond, "") shots/s</div>
+                            </td>
+                            <td>
+                                <div>@(stage?.Errors.ToString() ?? "—")</div>
+                                @if (stage is { ErrorsPerPlayerMinute: double rate })
+                                {
+                                    <div class="soak-subtle">@Metric(rate, " / player-min")</div>
+                                    <div class="soak-subtle">@Metric(stage.MeasuredPlayerMinutes, " player-min observed")</div>
+                                }
+                            </td>
+                            <td>
+                                <strong class="soak-result" data-state="@result">@result</strong>
+                                @if (!string.IsNullOrEmpty(stage?.Reason))
+                                {
+                                    <div class="soak-subtle">@stage.Reason</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <details class="mt-3">
+            <summary>Run thresholds and timing</summary>
+            <dl class="row g-2 mt-1 mb-0">
+                <div class="col-6 col-lg-3"><dt>Host CPU limit</dt><dd>@Metric(limits.CpuPercent, "% of all cores")</dd></div>
+                <div class="col-6 col-lg-3"><dt>Host private memory limit</dt><dd>@Metric(limits.ServerPrivateMiB, " MiB")</dd></div>
+                <div class="col-6 col-lg-3"><dt>Client p95 RTT limit</dt><dd>@Metric(limits.ClientP95RttMs, " ms")</dd></div>
+                <div class="col-6 col-lg-3"><dt>Allowed errors per stage</dt><dd>@limits.AllowedErrors</dd></div>
+                <div class="col-6 col-lg-3"><dt>Minimum inputs per player</dt><dd>@limits.MinimumInputs</dd></div>
+                <div class="col-6 col-lg-3"><dt>Minimum shots per player</dt><dd>@limits.MinimumShots</dd></div>
+                <div class="col-6 col-lg-3"><dt>Settle time</dt><dd>@config.SettleSeconds s</dd></div>
+                <div class="col-6 col-lg-3"><dt>Join batch</dt><dd>@config.JoinBatchSize clients every @config.JoinIntervalSeconds s</dd></div>
+            </dl>
+        </details>
+    </section>
+    <section class="vcs-card" aria-labelledby="load-cleanup-title">
+        <h2 id="load-cleanup-title">Cleanup</h2>
+        <p>@(string.IsNullOrEmpty(run.CleanupOutcome) ? "Awaiting teardown" : run.CleanupOutcome)</p>
+        @if (report is not null && report.Participants.Length > 0)
+        {
+            <details>
+                <summary>Player processes (@report.Participants.Length)</summary>
+                <div class="vcs-table-wrap mt-2" tabindex="0" aria-label="Player process outcomes">
+                    <table class="vcs-table">
+                        <thead><tr><th scope="col">Player</th><th scope="col">Status</th><th scope="col">Exit code</th></tr></thead>
+                        <tbody>
+                            @foreach (var player in report.Participants)
+                            {
+                                <tr>
+                                    <th scope="row">
+                                        @Player(player.Index)
+                                        @if (Model.CanOperate && player.ProcessId.HasValue)
+                                        {
+                                            <span>· PID @player.ProcessId</span>
+                                        }
+                                    </th>
+                                    <td>@(string.IsNullOrEmpty(player.Cleanup) ? "—" : player.Cleanup)</td>
+                                    <td>@(player.ExitCode?.ToString() ?? "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+        }
+    </section>
+</div>
