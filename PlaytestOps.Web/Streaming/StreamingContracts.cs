@@ -3,7 +3,12 @@ namespace PlaytestOps.Web.Streaming;
 public sealed record StreamingStartRequest(string BuildId, int Width = 1280, int Height = 720, bool Diagnostics = false,
     int InstanceCount = 1, string LaunchProfile = "single", string[]? SteamSandboxes = null);
 public sealed record StreamingResult(StreamingState? State, string? Error, int StatusCode = 200);
-public sealed record StreamingLog(long Sequence, DateTimeOffset Utc, string Level, string Message);
+public sealed record StreamingLog(long Sequence, DateTimeOffset Utc, string Level, string Message)
+{
+    // The existing streaming and audit contracts expose the dashboard receipt time.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? PlayerUtc { get; init; }
+}
 public sealed record StreamingState(string? SessionId, string? InstanceId, string? BuildId, string? ProjectName,
     string State, string Message, int Width, int Height, int FrameRate, int MaxBitrateKbps,
     int ActualWidth, int ActualHeight, bool RuntimeConnected, bool ViewerConnected, bool ControllerActive,

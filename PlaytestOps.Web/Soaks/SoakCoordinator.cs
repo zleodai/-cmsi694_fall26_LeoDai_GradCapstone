@@ -7,7 +7,7 @@ using PlaytestOps.Web.Streaming;
 namespace PlaytestOps.Web.Soaks;
 
 public sealed record SoakRequest(string RequestKey, string BuildId, int PlayerCount, int DurationMinutes,
-    int Seed, SoakThresholds Thresholds);
+    int Seed, SoakThresholds Thresholds, bool GraphicsEnabled = false);
 public sealed record SoakStartResult(string? RunId, string? Error, int Status = 200);
 
 public sealed class SoakCoordinator(IServiceScopeFactory scopes, StreamingSupervisor supervisor,
@@ -96,6 +96,7 @@ public sealed class SoakCoordinator(IServiceScopeFactory scopes, StreamingSuperv
             {
                 if (existing.BuildId != request.BuildId || existing.PlayerCount != request.PlayerCount ||
                     existing.DurationMinutes != request.DurationMinutes || existing.Seed != request.Seed ||
+                    existing.GraphicsEnabled != request.GraphicsEnabled ||
                     existing.ThresholdsJson != request.Thresholds.ToJson())
                     return new(existing.Id, "This start request already belongs to a different configuration.", 409);
                 return new(existing.Id, null);
@@ -112,12 +113,12 @@ public sealed class SoakCoordinator(IServiceScopeFactory scopes, StreamingSuperv
                 !StreamingArtifactValidator.SupportsLaunchProfile(build, StreamingSupervisor.SoakProfile))
                 return new(null, "Select a successful Windows build that includes the arena soak adapter.", 400);
             var run = new SoakRun { RequestKey = request.RequestKey, BuildId = build.Id, ProjectId = build.ProjectId,
-                PlayerCount = request.PlayerCount, DurationMinutes = request.DurationMinutes, Seed = request.Seed,
+                PlayerCount = request.PlayerCount, DurationMinutes = request.DurationMinutes, Seed = request.Seed, GraphicsEnabled = request.GraphicsEnabled,
                 ThresholdsJson = request.Thresholds.ToJson() };
             run.GroupId = run.Id;
             db.SoakRuns.Add(run);
             await db.SaveChangesAsync(ct);
-            var launch = await supervisor.StartSoakAsync(run.Id, build.Id, run.PlayerCount, run.Seed, origin, shutdown.Token);
+            var launch = await supervisor.StartSoakAsync(run.Id, build.Id, run.PlayerCount, run.Seed, origin, shutdown.Token, run.GraphicsEnabled);
             if (launch.Error is not null)
             {
                 run.State = "Finished";

@@ -12,6 +12,8 @@ import re
 import shutil
 import socket
 import sqlite3
+import stat
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -162,6 +164,36 @@ def run(web_exe, fixture_exe):
         state(live, "Running")
         until(lambda: samples(live) >= 4)
         require(send(f"/Soaks?handler=Progress&id={live}")[0] == 200, "Progress partial failed")
+        timeline_url = f"/Soaks?handler=Timeline&id={live}&playerIndex=0"
+        timeline = json.loads(send(timeline_url)[1])
+        require(timeline["sampleSeconds"] == 1 and not timeline["graphicsEnabled"], "Unexpected sampling mode")
+        points = timeline["samples"]
+        require(len(points) >= 2 and all(p["utc"].endswith("Z") and p["gpuPercent"] is None for p in points),
+                "Headless telemetry needs UTC timestamps and explicitly unavailable GPU readings")
+        require(any(p["workingSetMiB"] > 0 for p in points if p["workingSetMiB"] is not None),
+                "No working-set measurements")
+        cursor = points[0]["sequence"]
+        newer = json.loads(send(f"{timeline_url}&afterSequence={cursor}")[1])["samples"]
+        require(newer and all(p["sequence"] > cursor for p in newer), "Timeline cursor repeated a sample")
+        logs_url = f"/Soaks?handler=Logs&id={live}&playerIndex=0&fromSeconds=0&toSeconds=300"
+        entries = json.loads(send(logs_url)[1])["entries"]
+        require(any(e["kind"] == "Started" and e["playerIndex"] is None for e in entries), "Missing shared start event")
+        require(all(e["playerIndex"] in (None, 0) and e["utc"].endswith("Z") for e in entries), "Wrong player or timestamp")
+        require(any(e["message"] == "Fixture sampled warning\nFixture.Begin()" and e["severity"] == "warning" and
+                    e["timestampSource"] == "player" for e in entries), "Source-timed runtime warning missing from timeline")
+        require(send(f"{logs_url}&severity=invalid")[0] == 400, "Unknown severity accepted")
+        require(send(f"/Soaks?handler=Timeline&id={live}&playerIndex=4")[0] == 400, "Unknown player accepted")
+        # Reproduce a denied replace on Windows and check that the same client's producer recovers.
+        instance = rows("select InstanceId from SoakParticipants where RunId=? and PlayerIndex=1", (live,))[0][0]
+        snapshot = scratch / "App_Data" / "Streaming" / live / instance / "soak-state.json"
+        snapshot.chmod(stat.S_IREAD)
+        try:
+            before = json.loads(snapshot.read_text())["cycles"]
+            time.sleep(1.5)
+            require(json.loads(snapshot.read_text())["cycles"] == before, "Fixture ignored read-only snapshot")
+        finally:
+            snapshot.chmod(stat.S_IREAD | stat.S_IWRITE)
+        until(lambda: json.loads(snapshot.read_text())["cycles"] > before, timeout=12)
         sibling_origin = available_origin()
         sibling = host(sibling_origin)
         try:
@@ -211,6 +243,12 @@ def run(web_exe, fixture_exe):
         until(lambda: rows("select State from SoakRuns where Id=?", (normal,))[0][0] == "Finished", 360)
         report = summary(normal)
         require(report["verdict"] == "Passed" and report["cleanupOutcome"] == "Released", f"Unexpected normal verdict: {report}")
+        rtts = rows("select ElapsedSeconds,GameRttUtc,GameRttMs from SoakSamples "
+                    "where RunId=? and PlayerIndex=1 and GameRttMs is not null order by Sequence", (normal,))
+        require(len(rtts) >= 270 and len({stamp for _, stamp, _ in rtts}) == len(rtts) and
+                all(ms == 32 for _, _, ms in rtts), "Five-minute client RTT series is incomplete, stale, or inaccurate")
+        intervals = [b[0] - a[0] for a, b in zip(rtts, rtts[1:])]
+        require(abs(statistics.median(intervals) - 1) < 0.15, "Client RTT series is not sampled once per second")
         assert_exited(normal, 2)
         player = scratch / "Builds" / "PlaytestOps" / build / "Player.exe"
         with player.open("r+b"):
@@ -220,7 +258,8 @@ def run(web_exe, fixture_exe):
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 probe.bind(("127.0.0.1", json.loads(receipt.read_text())["port"]))
         require(len(json.dumps(report).encode()) < 2048, "Normal proof summary exceeds 2 KiB")
-        print(json.dumps(dict(verified=["validation", "idempotency", "crash recovery", "cancel", "fault", "five-minute pass"],
+        print(json.dumps(dict(verified=["validation", "idempotency", "source-timed warnings", "snapshot write recovery",
+                                        "crash recovery", "cancel", "fault", "five-minute pass", "one-second client RTT"],
                               summary=report, evidence=str(scratch))))
     finally:
         if process.poll() is None:

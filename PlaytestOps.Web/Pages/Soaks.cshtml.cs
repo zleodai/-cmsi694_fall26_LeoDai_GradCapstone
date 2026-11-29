@@ -11,7 +11,7 @@ namespace PlaytestOps.Web.Pages;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [RequestSizeLimit(16384)]
-public sealed class SoaksModel(ApplicationDbContext db, SoakCoordinator coordinator) : PageModel
+public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator coordinator) : PageModel
 {
     public IReadOnlyList<UnityBuild> Builds { get; private set; } = [];
     public IReadOnlyList<SoakRun> History { get; private set; } = [];
@@ -24,6 +24,7 @@ public sealed class SoaksModel(ApplicationDbContext db, SoakCoordinator coordina
     [BindProperty] public int PlayerCount { get; set; } = 2;
     [BindProperty] public int DurationMinutes { get; set; } = 60;
     [BindProperty] public int Seed { get; set; } = 38;
+    [BindProperty] public bool RenderGraphics { get; set; }
     [BindProperty] public double MemoryGrowthMiB { get; set; } = SoakThresholds.Default.MemoryGrowthMiB;
     [BindProperty] public double CpuPercent { get; set; } = SoakThresholds.Default.CpuPercent;
     [BindProperty] public double ClientP95RttMs { get; set; } = SoakThresholds.Default.ClientP95RttMs;
@@ -62,7 +63,7 @@ public sealed class SoaksModel(ApplicationDbContext db, SoakCoordinator coordina
         {
             var limits = SoakThresholds.Default with { MemoryGrowthMiB = MemoryGrowthMiB, CpuPercent = CpuPercent,
                 ClientP95RttMs = ClientP95RttMs };
-            var result = await coordinator.RequestAsync(new(RequestKey, BuildId, PlayerCount, DurationMinutes, Seed, limits),
+            var result = await coordinator.RequestAsync(new(RequestKey, BuildId, PlayerCount, DurationMinutes, Seed, limits, RenderGraphics),
                 $"{Request.Scheme}://{Request.Host}", ct);
             if (result.Error is null) return RedirectToPage(new { id = result.RunId });
             Error = result.Error;
@@ -107,7 +108,14 @@ public sealed class SoaksModel(ApplicationDbContext db, SoakCoordinator coordina
         if (run is null) return null;
         var players = await db.SoakParticipants.AsNoTracking().Where(p => p.RunId == id).OrderBy(p => p.PlayerIndex).ToListAsync(ct);
         var events = await db.SoakEvents.AsNoTracking().Where(e => e.RunId == id).OrderByDescending(e => e.Sequence).Take(100).ToArrayAsync(ct);
-        var samples = await db.SoakSamples.AsNoTracking().Where(s => s.RunId == id).OrderBy(s => s.Sequence).ToListAsync(ct);
+        // The summary needs one indexed lookup per player. The timeline reads its own pages of history.
+        var samples = new List<SoakSample>(players.Count);
+        foreach (var player in players)
+        {
+            var latest = await db.SoakSamples.AsNoTracking().Where(s => s.RunId == id && s.PlayerIndex == player.PlayerIndex)
+                .OrderByDescending(s => s.Sequence).FirstOrDefaultAsync(ct);
+            if (latest is not null) samples.Add(latest);
+        }
         return new SoakDetails(run, players, events, samples, ReadReport(run), SoakThresholds.FromJson(run.ThresholdsJson), CanOperate);
     }
 }

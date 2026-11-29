@@ -12,6 +12,7 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
     private readonly Dictionary<int, (double Cpu, double Time)> previousCpu = [];
     private readonly Dictionary<int, DateTimeOffset> lastRtt = [];
     private readonly Dictionary<int, (int Errors, int Disconnects)> counts = [];
+    private readonly SoakPlayerLogCapture logCapture = new();
     private int sequence, eventSequence;
 
     public async Task MeasureAsync(CancellationToken ct)
@@ -23,7 +24,9 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
             ct.ThrowIfCancellationRequested();
             var group = Snapshot();
             TrackPlayers(group);
+            logCapture.Read(db, run, group);
             await db.SaveChangesAsync(ct);
+            DetachSavedObservations();
             EnsureHealthy(group);
             if (supervisor.BeginSoakActivity(run.Id)) break;
             if (startup.Elapsed > TimeSpan.FromSeconds(110))
@@ -38,6 +41,7 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
         var duration = TimeSpan.FromMinutes(run.DurationMinutes);
         var interval = TimeSpan.FromSeconds(thresholds.SampleSeconds);
         var next = TimeSpan.Zero;
+        using var gpu = run.GraphicsEnabled ? WindowsGpuSampler.TryOpen(roster.Values) : null;
         try
         {
             while (true)
@@ -46,11 +50,12 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
                 var group = Snapshot();
                 run.ElapsedSeconds = clock.Elapsed.TotalSeconds;
                 TrackPlayers(group);
-                foreach (var player in group.Participants) Record(player);
+                gpu?.Collect();
+                foreach (var player in group.Participants) Record(player, player.Exited ? null : gpu?.Utilization(player.ProcessId));
+                logCapture.Read(db, run, group);
                 sequence++;
                 await db.SaveChangesAsync(ct);
-                foreach (var entry in db.ChangeTracker.Entries<SoakSample>().ToList()) entry.State = EntityState.Detached;
-                foreach (var entry in db.ChangeTracker.Entries<SoakEvent>().ToList()) entry.State = EntityState.Detached;
+                DetachSavedObservations();
                 EnsureHealthy(group);
                 if (clock.Elapsed >= duration) break;
                 next += interval;
@@ -74,7 +79,8 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
         if (lost is not null) throw new InvalidOperationException($"Player {lost.Index + 1} exited early (code {lost.ExitCode}).");
         var disconnected = group.Participants.FirstOrDefault(p => p.Telemetry is { Disconnects: > 0 });
         if (disconnected?.Telemetry is { } game)
-            throw new InvalidOperationException(game.LastDisconnect ?? $"Player {disconnected.Index + 1} reported a gameplay disconnect.");
+            throw new InvalidOperationException(SoakPlayerLogCapture.Sanitize(
+                game.LastDisconnect ?? $"Player {disconnected.Index + 1} reported a gameplay disconnect."));
     }
 
     private void TrackPlayers(SoakGroupSnapshot group)
@@ -99,11 +105,19 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
         }
     }
 
-    private void Record(SoakPlayerSnapshot player)
+    private void DetachSavedObservations()
+    {
+        foreach (var entry in db.ChangeTracker.Entries()
+            .Where(e => e.Entity is SoakSample or SoakEvent or SoakPlayerLog).ToArray())
+            entry.State = EntityState.Detached;
+    }
+
+    private void Record(SoakPlayerSnapshot player, double? gpuPercent)
     {
         var now = DateTime.UtcNow;
         var sample = new SoakSample { RunId = run.Id, PlayerIndex = player.Index,
-            Sequence = sequence, Utc = now, ElapsedSeconds = run.ElapsedSeconds, PrivateBytes = player.PrivateBytes };
+            Sequence = sequence, Utc = now, ElapsedSeconds = run.ElapsedSeconds, PrivateBytes = player.PrivateBytes,
+            WorkingSetBytes = player.WorkingSetBytes, GpuPercent = gpuPercent };
         if (player.TotalCpuSeconds is double cpu)
         {
             if (previousCpu.TryGetValue(player.Index, out var before) && run.ElapsedSeconds > before.Time && cpu >= before.Cpu)
@@ -139,11 +153,15 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
 
     private void AddEvent(string kind, string message, int? player = null) => db.SoakEvents.Add(
         new SoakEvent { RunId = run.Id, Sequence = ++eventSequence, Utc = DateTime.UtcNow,
-            ElapsedSeconds = run.ElapsedSeconds, Kind = kind, Message = message, PlayerIndex = player });
+            ElapsedSeconds = run.ElapsedSeconds, Kind = kind, Message = SoakPlayerLogCapture.Sanitize(message), PlayerIndex = player });
 
     public async Task SaveCleanupAsync(SoakGroupSnapshot? stopped)
     {
-        if (stopped is not null) TrackPlayers(stopped);
+        if (stopped is not null)
+        {
+            TrackPlayers(stopped);
+            logCapture.Read(db, run, stopped);
+        }
         foreach (var player in roster.Values)
             player.CleanupOutcome = player.ExitedUtc.HasValue ? "Exited" :
                 player.ProcessId == null ? "Never launched" : "Exit unverified";

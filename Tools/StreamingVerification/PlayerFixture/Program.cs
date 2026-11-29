@@ -43,6 +43,9 @@ if (arena is { } game)
         port = game.GetProperty("port").GetInt32(), address = game.GetProperty("address").GetString(),
         launchedUtc, readyUtc, storagePath = storage }));
     await Send("runtime.game-ready", new() { ["role"] = role });
+    if (simulateSoak)
+        await Send("runtime.log", new() { ["level"] = "warning", ["message"] = "Fixture sampled warning\nFixture.Begin()",
+            ["observedUtc"] = readyUtc });
 }
 var heartbeat = Task.Run(async () =>
 {
@@ -70,10 +73,10 @@ var heartbeat = Task.Run(async () =>
                     await File.WriteAllTextAsync(pending, JsonSerializer.Serialize(sample), deadline.Token);
                     File.Move(pending, Path.Combine(storage, "soak-state.json"), true);
                 }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Match the arena producer: a transiently busy snapshot is retried
-                    // at the next tick; it cannot suppress the signaling heartbeat.
+                    // Windows can deny replacing a busy destination. Retry telemetry next
+                    // tick so that a file conflict cannot disable the signaling heartbeat.
                 }
             }
             if (storage is not null && File.Exists(Path.Combine(storage, "cursor-command.json")))

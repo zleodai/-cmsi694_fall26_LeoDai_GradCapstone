@@ -21,7 +21,7 @@ namespace PlaytestOps.RuntimeStreaming
         private bool redactAll;
         private volatile bool disposed;
 
-        internal struct Entry { internal string Level; internal string Message; }
+        internal struct Entry { internal string Level; internal string Message; internal DateTime Utc; }
 
         internal RuntimeLogForwarder(string runtimeToken)
         {
@@ -65,7 +65,7 @@ namespace PlaytestOps.RuntimeStreaming
                     Interlocked.Increment(ref dropped);
                     return;
                 }
-                entries.Enqueue(new Entry { Level = level, Message = text });
+                entries.Enqueue(new Entry { Level = level, Message = text, Utc = DateTime.UtcNow });
             }
         }
 

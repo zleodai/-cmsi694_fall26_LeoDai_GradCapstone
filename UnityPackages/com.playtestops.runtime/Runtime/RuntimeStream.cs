@@ -232,7 +232,7 @@ namespace PlaytestOps.RuntimeStreaming
                         if (dropped != 0) { Log("warning", "Game log queue dropped " + dropped + " messages while full."); budget--; }
                     }
                     for (var i = 0; i < budget && signaling.CanSendLogs && gameLogs.TryRead(out var entry); i++)
-                        Log(entry.Level, entry.Message);
+                        Log(entry.Level, entry.Message, entry.Utc);
                 }
                 if (now >= nextHeartbeat)
                 {
@@ -438,11 +438,18 @@ namespace PlaytestOps.RuntimeStreaming
                 deferredFailure = "signaling.send_failed";
         }
 
-        private void Log(string level, string message)
+        private void Log(string level, string message, DateTime? observedUtc = null)
         {
             if (signaling == null || !signaling.Connected) return;
-            signaling.SendLog(JsonUtility.ToJson(new SignalMessage { type = "runtime.log", sessionId = config.sessionId,
-                instanceId = config.instanceId, level = level, message = message }));
+            SignalMessage record = config.soak && observedUtc.HasValue
+                ? new SoakLogMessage { observedUtc = observedUtc.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
+                : new SignalMessage();
+            record.type = "runtime.log";
+            record.sessionId = config.sessionId;
+            record.instanceId = config.instanceId;
+            record.level = level;
+            record.message = message;
+            signaling.SendLog(JsonUtility.ToJson(record));
         }
 
         private IEnumerator Guard(IEnumerator routine, string error)

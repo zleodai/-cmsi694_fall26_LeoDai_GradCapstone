@@ -586,6 +586,38 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.ToTable("SoakParticipants");
                 });
 
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakPlayerLog", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PlayerTimestamp")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("Utc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId", "Sequence");
+
+                    b.HasIndex("RunId", "Utc", "Sequence");
+
+                    b.ToTable("SoakPlayerLogs");
+                });
+
             modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakRun", b =>
                 {
                     b.Property<string>("Id")
@@ -613,6 +645,9 @@ namespace PlaytestOps.Web.Data.Migrations
 
                     b.Property<DateTime?>("FinishedUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("GraphicsEnabled")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("GroupId")
                         .IsRequired()
@@ -717,11 +752,17 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.Property<DateTime?>("GameRttUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("GpuPercent")
+                        .HasColumnType("REAL");
+
                     b.Property<long?>("PrivateBytes")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("Utc")
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("WorkingSetBytes")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("RunId", "PlayerIndex", "Sequence");
 
@@ -819,6 +860,15 @@ namespace PlaytestOps.Web.Data.Migrations
                 });
 
             modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakParticipant", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakPlayerLog", b =>
                 {
                     b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
                         .WithMany()

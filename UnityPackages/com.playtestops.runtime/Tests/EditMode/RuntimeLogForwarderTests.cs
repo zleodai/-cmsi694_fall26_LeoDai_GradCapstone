@@ -35,12 +35,27 @@ namespace PlaytestOps.RuntimeStreaming.Tests
         [TestCase(LogType.Assert, "assert")]
         public void PreservesGameLogLevel(LogType type, string expectedLevel)
         {
+            var before = System.DateTime.UtcNow;
             forwarder.Receive("Game event", string.Empty, type);
 
             var entry = Read();
             Assert.That(entry.Level, Is.EqualTo(expectedLevel));
             Assert.That(entry.Message, Is.EqualTo("Game event"));
+            Assert.That(entry.Utc, Is.InRange(before, System.DateTime.UtcNow));
             Assert.That(forwarder.TryRead(out _), Is.False);
+        }
+
+        [Test]
+        public void OnlyTheSoakLogEnvelopeIncludesCallbackTime()
+        {
+            SignalMessage ordinary = new SignalMessage { type = "runtime.log", level = "info", message = "hello" };
+            SignalMessage soak = new SoakLogMessage { type = "runtime.log", level = "info", message = "hello",
+                observedUtc = "2026-11-29T12:40:05.5000000Z" };
+            Assert.That(JsonUtility.ToJson(ordinary), Does.Not.Contain("observedUtc"));
+            var parsed = JsonUtility.FromJson<SoakLogMessage>(JsonUtility.ToJson(soak));
+            Assert.That(parsed.type, Is.EqualTo("runtime.log"));
+            Assert.That(parsed.message, Is.EqualTo("hello"));
+            Assert.That(parsed.observedUtc, Is.EqualTo("2026-11-29T12:40:05.5000000Z"));
         }
 
         [Test]

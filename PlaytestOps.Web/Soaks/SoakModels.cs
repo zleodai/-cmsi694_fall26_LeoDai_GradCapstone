@@ -13,6 +13,7 @@ public sealed class SoakRun
     public int PlayerCount { get; set; }
     public int DurationMinutes { get; set; }
     public int Seed { get; set; }
+    public bool GraphicsEnabled { get; set; }
     public string ThresholdsJson { get; set; } = SoakThresholds.Default.ToJson();
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime? StartedUtc { get; set; }
@@ -49,7 +50,9 @@ public sealed class SoakSample
     public DateTime Utc { get; set; }
     public double ElapsedSeconds { get; set; }
     public long? PrivateBytes { get; set; }
+    public long? WorkingSetBytes { get; set; }
     public double? CpuPercent { get; set; }
+    public double? GpuPercent { get; set; }
     public double? GameRttMs { get; set; }
     public DateTime? GameRttUtc { get; set; }
     public long? ActivityCycles { get; set; }
@@ -74,7 +77,8 @@ public sealed class SoakEvent
 
 public sealed record SoakThresholds
 {
-    public static readonly SoakThresholds Default = new();
+    public static readonly SoakThresholds Default = new() { SampleSeconds = 1 };
+    // Older threshold JSON may omit the cadence. Those runs sampled every five seconds.
     public int SampleSeconds { get; init; } = 5;
     public int WarmupSeconds { get; init; } = 30;
     public double MemoryGrowthMiB { get; init; } = 256;

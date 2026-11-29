@@ -37,10 +37,10 @@ public sealed class StreamingOwnedProcess : IStreamingOwnedProcess
     public int Id { get; }
     public bool HasExited => process.HasExited;
     internal DateTimeOffset ProcessStartedUtc => process.StartTime.ToUniversalTime();
-    internal (long PrivateBytes, double TotalCpuSeconds) ReadResources()
+    internal (long PrivateBytes, long WorkingSetBytes, double TotalCpuSeconds) ReadResources()
     {
         process.Refresh();
-        return (process.PrivateMemorySize64, process.TotalProcessorTime.TotalSeconds);
+        return (process.PrivateMemorySize64, process.WorkingSet64, process.TotalProcessorTime.TotalSeconds);
     }
     public int? ExitCode => process.HasExited ? process.ExitCode : null;
     public StreamReader? StandardOutput { get; }

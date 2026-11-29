@@ -31,6 +31,7 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
         public Task Startup = Task.CompletedTask, Completion = Task.CompletedTask;
         public bool Stopping;
         public int? SoakSeed;
+        public bool SoakGraphics;
         public bool ActivityStarted, SoakReleased;
         public TaskCompletionSource? ReleaseAfterReport;
         public string? Failure;
@@ -189,7 +190,7 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
     public Task<StreamingResult> StartSessionAsync(StreamingStartRequest request, string origin, CancellationToken ct)
         => StartGroupAsync(request, origin, null, null, ct);
 
-    private async Task<StreamingResult> StartGroupAsync(StreamingStartRequest request, string origin, string? runId, int? soakSeed, CancellationToken ct)
+    private async Task<StreamingResult> StartGroupAsync(StreamingStartRequest request, string origin, string? runId, int? soakSeed, CancellationToken ct, bool soakGraphics = false)
     {
         if (!StreamingProtocol.ValidDimensions(request.Width, request.Height))
             return new(null, "Resolution must be even: width 320–1920 and height 180–1080.", 400);
@@ -223,7 +224,7 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
                 { artifact.Dispose(); return new(null, exception.Message, 409); }
                 catch { artifact.Dispose(); throw; }
             }
-            var g = new Group { Id = runId ?? Guid.NewGuid().ToString("N"), SoakSeed = soakSeed, Profile = request.LaunchProfile,
+            var g = new Group { Id = runId ?? Guid.NewGuid().ToString("N"), SoakSeed = soakSeed, SoakGraphics = soakGraphics, Profile = request.LaunchProfile,
                 ReleaseAfterReport = soakSeed.HasValue ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null,
                 Artifact = artifact, Port = 0 };
             try
@@ -293,8 +294,11 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
         var soak = s.Group.SoakSeed.HasValue;
         if (soak)
         {
-            info.ArgumentList.Add("-batchmode");
-            info.ArgumentList.Add("-nographics");
+            if (!s.Group.SoakGraphics)
+            {
+                info.ArgumentList.Add("-batchmode");
+                info.ArgumentList.Add("-nographics");
+            }
             info.ArgumentList.Add("-arena-test-input");
         }
         foreach (var argument in new[] { "-screen-fullscreen", "0", "-screen-width", s.Width.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -686,7 +690,12 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
         {
             var level = Text(m, "level", 16);
             if (level?.ToLowerInvariant() is not ("info" or "warning" or "error" or "debug" or "exception" or "assert" or "log")) throw new InvalidDataException("Invalid log level.");
-            Log(s, level, Text(m, "message", 2000) ?? ""); return;
+            DateTimeOffset? playerUtc = null;
+            if (s.Group.SoakSeed.HasValue && m.TryGetProperty("observedUtc", out var stamp) &&
+                stamp.ValueKind == JsonValueKind.String && stamp.TryGetDateTimeOffset(out var observed) &&
+                observed >= s.StartedAt.AddSeconds(-2) && observed <= DateTimeOffset.UtcNow)
+                playerUtc = observed;
+            Log(s, level, Text(m, "message", 2000) ?? "", playerUtc); return;
         }
         if (runtime && type == "stream.error")
         {
@@ -971,17 +980,19 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
     private static bool Matches(string expected, string value) => value.Length == 64 && expected.Length == 64 &&
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(value));
     private static bool MatchesHash(string expected, string value) => value.Length == 64 && Matches(expected, Hash(value));
-    private static void Log(Session s, string level, string message)
+    private static void Log(Session s, string level, string message, DateTimeOffset? playerUtc = null)
     {
         if (s.Logs.Count >= 200) s.Logs.Dequeue();
-        var entry = new StreamingLog(++s.LogSequence, DateTimeOffset.UtcNow, level, Scrub(s, message));
+        var entry = new StreamingLog(++s.LogSequence, DateTimeOffset.UtcNow, level, Scrub(s, message, s.Group.SoakSeed.HasValue))
+            { PlayerUtc = playerUtc };
         s.Logs.Enqueue(entry); s.Audit?.Append(entry);
     }
-    private static string Scrub(Session s, string message)
+    private static string Scrub(Session s, string message, bool keepLineBreaks = false)
     {
         if (s.Token.Length > 0) message = message.Replace(s.Token, "[redacted]", StringComparison.OrdinalIgnoreCase);
         if (s.LeaseToken is { } token) message = message.Replace(token, "[redacted]", StringComparison.OrdinalIgnoreCase);
-        return new string(message.Take(2000).Select(c => char.IsControl(c) && c != '\t' ? ' ' : c).ToArray());
+        return new string(message.Take(2000).Select(c =>
+            char.IsControl(c) && c != '\t' && !(keepLineBreaks && c is '\n' or '\r') ? ' ' : c).ToArray());
     }
     private static string? Text(JsonElement m, string name, int maximum, bool nullable = false)
     {

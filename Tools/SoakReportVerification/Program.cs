@@ -8,7 +8,8 @@ using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Soaks;
 
 var start = new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc);
-var run = new SoakRun { PlayerCount = 2, DurationMinutes = 5, ElapsedSeconds = 300, RequestKey = "first" };
+var run = new SoakRun { PlayerCount = 2, DurationMinutes = 5, ElapsedSeconds = 300, RequestKey = "first",
+    ThresholdsJson = (SoakThresholds.Default with { SampleSeconds = 5 }).ToJson() };
 var checks = 0;
 void Require(bool result, string message)
 {
@@ -67,6 +68,8 @@ Require(SoakReport.Build(run, Samples()[..^2]).Verdict == "Inconclusive", "Incom
 run.ElapsedSeconds = 300;
 Require((SoakThresholds.Default with { MinimumCoveragePercent = 0 }).ValidationError() != null,
     "Zero required coverage must be rejected.");
+Require(SoakThresholds.Default.SampleSeconds == 1 && SoakThresholds.FromJson("{}").SampleSeconds == 5,
+    "New runs use one-second samples and older threshold JSON retains its original five-second cadence.");
 
 // Upgrade a populated pre-soak schema and reopen the file through a fresh context.
 var path = Path.Combine(Path.GetTempPath(), $"playtestops-soak-{Guid.NewGuid():N}.db");
@@ -92,18 +95,25 @@ try
         persistedRun.State = "Finished";
         persistedRun.ReportJson = JsonSerializer.Serialize(good);
         db.SoakParticipants.Add(new() { RunId = run.Id, PlayerIndex = 1, InstanceId = "client", CleanupOutcome = "Exited" });
-        db.SoakSamples.Add(Samples()[^1]);
+        var point = Samples()[^1];
+        point.WorkingSetBytes = 12_345_678;
+        point.GpuPercent = 0;
+        db.SoakSamples.Add(point);
         db.SoakEvents.Add(new() { RunId = run.Id, Sequence = 1, Kind = "Cleanup", Utc = start });
         await db.SaveChangesAsync();
     }
     await using (var db = new ApplicationDbContext(options))
     {
         Require((await db.SoakSamples.SingleAsync()).AuthoritativeShots == 60, "Raw samples should survive a reopen.");
+        var point = await db.SoakSamples.SingleAsync();
+        Require(point.WorkingSetBytes == 12_345_678 && point.GpuPercent == 0,
+            "Resident memory and an observed idle GPU sample must survive a reopen.");
         Require((await db.SoakSamples.SingleAsync()).CheckpointHash == 4_200_000_060L, "Full-width unsigned checkpoint hashes should survive a reopen.");
         Require((await db.SoakParticipants.SingleAsync()).CleanupOutcome == "Exited", "Cleanup receipts should persist.");
         Require((await db.SoakEvents.SingleAsync()).Kind == "Cleanup", "Timeline events should persist.");
         Require(JsonSerializer.Deserialize<SoakRunReport>((await db.SoakRuns.SingleAsync()).ReportJson)?.Verdict == "Passed",
             "The saved verdict should survive a reopen.");
+        await LogPagingChecks.VerifyAsync(db, run.Id, start, Require);
         db.SoakRuns.Add(new SoakRun { RequestKey = "first" });
         try { await db.SaveChangesAsync(); throw new Exception("A duplicate request key was accepted."); }
         catch (DbUpdateException) { checks++; }

@@ -16,6 +16,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<SoakParticipant> SoakParticipants => Set<SoakParticipant>();
     public DbSet<SoakSample> SoakSamples => Set<SoakSample>();
     public DbSet<SoakEvent> SoakEvents => Set<SoakEvent>();
+    public DbSet<SoakPlayerLog> SoakPlayerLogs => Set<SoakPlayerLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -83,6 +84,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         builder.Entity<SoakEvent>(entity =>
         {
             entity.HasKey(entry => new { entry.RunId, entry.Sequence });
+            entity.HasOne<SoakRun>().WithMany().HasForeignKey(entry => entry.RunId);
+        });
+        builder.Entity<SoakPlayerLog>(entity =>
+        {
+            entity.HasKey(entry => new { entry.RunId, entry.Sequence });
+            entity.HasIndex(entry => new { entry.RunId, entry.Utc, entry.Sequence });
             entity.HasOne<SoakRun>().WithMany().HasForeignKey(entry => entry.RunId);
         });
     }

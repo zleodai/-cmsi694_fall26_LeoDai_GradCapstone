@@ -47,7 +47,12 @@ builder.Services.AddBuildStreaming();
 await using var app = builder.Build();
 app.UseWebSockets(); app.MapBuildStreaming();
 app.MapGet("/test-token", (HttpContext context, IAntiforgery anti) => Results.Ok(new { token = anti.GetAndStoreTokens(context).RequestToken }));
-await using (var scope = app.Services.CreateAsyncScope()) await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var testDb = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await testDb.Database.EnsureCreatedAsync();
+    await SoakPlayerLogChecks.Verify(testDb, Check);
+}
 await app.StartAsync();
 var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
 using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = false }) { BaseAddress = new Uri(address) };

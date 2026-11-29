@@ -50,7 +50,7 @@ namespace PlaytestOps.RuntimeStreaming
     }
 
     [Serializable]
-    internal sealed class SignalMessage
+    internal class SignalMessage
     {
         public string type;
         public string sessionId;
@@ -75,6 +75,12 @@ namespace PlaytestOps.RuntimeStreaming
         public long framesCaptured;
         public long lastInputSeq;
         public long lastDiagnosticId;
+    }
+
+    [Serializable]
+    internal sealed class SoakLogMessage : SignalMessage
+    {
+        public string observedUtc;
     }
 
     [Serializable]

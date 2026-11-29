@@ -26,4 +26,14 @@ See [Windows build execution and recovery](docs/windows-build-execution.md) for 
 
 When the dashboard is already reachable from another device, **Soak tests** also displays read-only history and live reports there. Starting and cancelling use the localhost dashboard.
 
+### Investigating a soak run
+
+From the repository root, run `dotnet run --project PlaytestOps.Web --launch-profile http` and open [Soak tests](http://localhost:5282/Soaks). The development profile applies pending migrations to the configured SQLite database on startup.
+
+Open a report from **Soak tests → Recent runs** and choose a player in **Player timeline**. Click a spike or its peak button to move the playhead to that reading. Zoom into a shorter window to compare CPU, private and resident memory, GPU and game ping at the same instant. **Near playhead** shows timestamped logs for the selected player and shared run events. Clicking a log time moves the graphs back to that moment. The playback controls advance through the recorded telemetry and logs.
+
+New runs write one sample per player per second to the dashboard's SQLite database. Older reports use their original sampling cadence. CPU is the process's share of total machine capacity. Private memory measures committed private bytes, while working set measures resident bytes. Client ping comes from the game's network transport. The host uses a local connection.
+
+Select **Enable rendering for GPU measurements** when starting a run to collect the busiest Windows GPU engine's utilization for each player process. Headless runs omit GPU measurements. A gap indicates missing data. Unity console messages use the player's UTC log timestamp when supported by the build, or the dashboard's UTC receipt time for older builds. Log overflow appears as a warning in the stream.
+
 For unattended qualification on the dashboard machine, `python Tools/SoakVerification/verify.py --help` lists the options for starting a run and verifying its report and released resources. The verifier keeps the evidence local and prints one summary on completion.

@@ -7,22 +7,22 @@
     string Value(double? number) => number?.ToString("0.##") ?? "—";
     string Time(double elapsed) => TimeSpan.FromSeconds(elapsed).ToString(@"hh\:mm\:ss");
     string Player(int i) => i == 0 ? "Host" : $"Client {i}";
-    var bucketSeconds = Math.Max(30, run.DurationMinutes * 60 / 12);
-    var latest = Model.Samples.GroupBy(s => s.PlayerIndex).ToDictionary(g => g.Key, g => g.Last());
+    var latest = Model.Samples.GroupBy(s => s.PlayerIndex).ToDictionary(g => g.Key, g => g.MaxBy(s => s.Sequence)!);
+    var status = active ? run.State : run.Verdict;
 }
 <div id="soak-report" hx-get="@(active ? Url.Page("/Soaks", "Progress", new { id = run.Id }) : null)"
      hx-trigger="@(active ? "every 5s" : null)" hx-swap="outerHTML">
-    <header class="mb-3">
+    <header class="soak-report-head">
         <h1>Multiplayer soak report</h1>
-        <p><strong>@(run.State == "Finished" ? run.Verdict : run.State)</strong> · @Time(seconds) of @run.DurationMinutes minutes · @Model.Players.Count(p => p.ReadyUtc.HasValue)/@run.PlayerCount players reached gameplay</p>
-        <p>Build @if (Model.CanOperate) { <a asp-page="/BuildDetails" asp-route-id="@run.BuildId">@run.BuildId</a> } else { <span>@run.BuildId</span> } · @run.Scenario · seed @run.Seed · requested @PacificTime.FormatUtc(run.CreatedUtc)</p>
+        <p class="soak-summary"><strong class="soak-result" data-state="@status">@status</strong> <span>@Time(seconds) of @run.DurationMinutes minutes</span> <span>@Model.Players.Count(p => p.ReadyUtc.HasValue)/@run.PlayerCount players reached gameplay</span></p>
+        <p class="soak-metadata">Requested @PacificTime.FormatUtc(run.CreatedUtc) · @run.Scenario · seed @run.Seed · Build @if (Model.CanOperate) { <a asp-page="/BuildDetails" asp-route-id="@run.BuildId">@run.BuildId</a> } else { <span>@run.BuildId</span> }</p>
         @if (run.StopReason.Length > 0) { <p>@run.StopReason</p> }
         @if (Model.CanOperate && run.State is ("Starting" or "Running"))
         {
             <form method="post" asp-page="/Soaks" asp-page-handler="Cancel" asp-route-id="@run.Id"><button class="btn btn-outline-secondary" type="submit">Cancel run</button></form>
         }
     </header>
-    <section class="vcs-card"><h2>Players</h2>
+    <section class="vcs-card soak-players"><h2>Players</h2>
     @if (Model.Players.Count == 0) { <p>Waiting for player processes.</p> }
     else {
         <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Player</th><th>Confirmed inputs / shots</th><th>Activity cycles</th><th>Last sample</th><th>Errors / departures</th><th>Cleanup</th></tr></thead><tbody>
@@ -37,18 +37,7 @@
     }
     <p>Group cleanup · @(string.IsNullOrEmpty(run.CleanupOutcome) ? "Awaiting teardown" : run.CleanupOutcome)</p>
     </section>
-    <section class="vcs-card"><h2>Resource trends</h2>
-    @if (Model.Samples.Count == 0) { <p>Measurements begin when all players reach gameplay.</p> }
-    else {
-        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Window start</th><th>Player</th><th>Peak private MiB</th><th>Mean CPU %</th><th>Mean game RTT (ms)</th><th>Samples</th></tr></thead><tbody>
-        @foreach (var g in Model.Samples.GroupBy(s => new { Bucket = Math.Min((int)(s.ElapsedSeconds / bucketSeconds), (run.DurationMinutes * 60 - 1) / bucketSeconds), s.PlayerIndex }).OrderBy(g => g.Key.Bucket).ThenBy(g => g.Key.PlayerIndex)) {
-            <tr><td>@Time(g.Key.Bucket * bucketSeconds)</td><td>@Player(g.Key.PlayerIndex)</td><td>@Value(g.Max(x => x.PrivateBytes) / 1048576d)</td>
-                <td>@Value(g.Average(x => x.CpuPercent))</td><td>@(g.Key.PlayerIndex == 0 ? "Local" : Value(g.Average(x => x.GameRttMs)))</td><td>@g.Count()</td></tr>
-        }
-        </tbody></table></div>
-    }
-    </section>
-    <section class="vcs-card"><h2>Thresholds and findings</h2>
+    <section class="vcs-card soak-findings"><h2>Thresholds and findings</h2>
     <p>Memory growth ≤ @Model.Limits.MemoryGrowthMiB MiB after @Model.Limits.WarmupSeconds s warmup · process CPU ≤ @Model.Limits.CpuPercent% over @Model.Limits.CpuWindowSeconds s · client p95 RTT ≤ @Model.Limits.ClientP95RttMs ms · minimum metric coverage @Model.Limits.MinimumCoveragePercent%.</p>
     @if (Model.Report is { } report) {
         @if (report.PeakGroupPrivateMiB is double peak) { <p>Peak private memory across all players · @Value(peak) MiB</p> }
@@ -62,8 +51,8 @@
     }
     </section>
     @if (Model.Events.Count > 0) {
-        <section class="vcs-card"><h2>Recent events</h2><ul>
-            @foreach (var e in Model.Events) { <li>@Time(e.ElapsedSeconds) · @(e.PlayerIndex is int i ? Player(i) : "Group") · @e.Kind · @e.Message</li> }
+        <section class="vcs-card soak-events"><h2>Recent run events</h2><ul>
+            @foreach (var e in Model.Events.Take(5)) { <li>@Time(e.ElapsedSeconds) · @(e.PlayerIndex is int i ? Player(i) : "Group") · @e.Kind · @e.Message</li> }
         </ul></section>
     }
 </div>

@@ -8,7 +8,7 @@ public sealed record SoakGroupSnapshot(string RunId, bool ResourcesReleased, str
 
 public sealed record SoakPlayerSnapshot(string InstanceId, int Index, string Role, int? ProcessId,
     DateTimeOffset? ProcessStartedUtc, bool Exited, int? ExitCode, long? PrivateBytes,
-    double? TotalCpuSeconds, SoakGameSnapshot? Telemetry);
+    double? TotalCpuSeconds, SoakGameSnapshot? Telemetry, long? WorkingSetBytes = null, IReadOnlyList<StreamingLog>? Logs = null);
 
 public sealed record SoakGameSnapshot(DateTimeOffset Utc, bool Ready, bool Connected, int Cycles,
     long AcceptedInputs, long Shots, int Errors, int Disconnects, string? LastError, double? RttMs,
@@ -18,11 +18,11 @@ public sealed partial class StreamingSupervisor
 {
     public const string SoakProfile = "arena-soak-v1";
 
-    public Task<StreamingResult> StartSoakAsync(string runId, string buildId, int playerCount, int seed, string origin, CancellationToken ct)
+    public Task<StreamingResult> StartSoakAsync(string runId, string buildId, int playerCount, int seed, string origin, CancellationToken ct, bool graphicsEnabled = false)
     {
         if (!Guid.TryParseExact(runId, "N", out _))
             throw new ArgumentException("A soak run requires a unique run identifier.", nameof(runId));
-        return StartGroupAsync(new(buildId, 640, 360, InstanceCount: playerCount, LaunchProfile: "arena-kcp"), origin, runId, seed, ct);
+        return StartGroupAsync(new(buildId, 640, 360, InstanceCount: playerCount, LaunchProfile: "arena-kcp"), origin, runId, seed, ct, graphicsEnabled);
     }
 
     public SoakGroupSnapshot? ReadSoak(string runId)
@@ -96,14 +96,15 @@ public sealed partial class StreamingSupervisor
         var players = new List<SoakPlayerSnapshot>(g.Sessions.Count);
         foreach (var session in g.Sessions)
         {
-            (long PrivateBytes, double TotalCpuSeconds)? resources = null;
+            (long PrivateBytes, long WorkingSetBytes, double TotalCpuSeconds)? resources = null;
             if (!session.Exited && session.Child is StreamingOwnedProcess child)
             {
                 try { resources = child.ReadResources(); }
                 catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
             }
             players.Add(new(session.InstanceId, session.Index, session.Role, session.ProcessId, session.ProcessStartedUtc,
-                session.Exited, session.ExitCode, resources?.PrivateBytes, resources?.TotalCpuSeconds, ReadSoakGame(session)));
+                session.Exited, session.ExitCode, resources?.PrivateBytes, resources?.TotalCpuSeconds, ReadSoakGame(session),
+                resources?.WorkingSetBytes, session.Logs.ToArray()));
         }
         return new(g.Id, g.Completion.IsCompletedSuccessfully, g.Failure, players);
     }
