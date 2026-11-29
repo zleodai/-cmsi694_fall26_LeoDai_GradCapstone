@@ -10,6 +10,7 @@ using PlaytestOps.Web.Streaming;
 using PlaytestOps.Web.Soaks;
 using PlaytestOps.Web.Loads;
 using PlaytestOps.Web.Comparisons;
+using PlaytestOps.Web.Pipelines;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -48,6 +49,11 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<RunMon
 builder.Services.AddSingleton<BuildExecutionService>();
 builder.Services.AddSingleton<BuildDeletionService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<BuildExecutionService>());
+builder.Services.AddSingleton<PipelineSettings>();
+builder.Services.AddSingleton<IPipelineSource, UvcsPipelineSource>();
+builder.Services.AddSingleton<IPipelineActions, UnityPipelineActions>();
+builder.Services.AddHostedService<PipelineDetection>();
+builder.Services.AddHostedService<PipelineRunner>();
 builder.Services.AddRateLimiter(options => {
     options.RejectionStatusCode = 429;
     options.AddPolicy("pair", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -74,7 +80,7 @@ else
 // Local Editor clients can use loopback HTTP without trusting a development certificate.
 app.UseWhen(context => !((context.Request.Path.StartsWithSegments("/api/editor") &&
     context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)) ||
-    (context.Request.Path.StartsWithSegments("/api/streaming") && StreamingEndpoints.IsLocalRequest(context))), branch => branch.UseHttpsRedirection());
+    ((context.Request.Path.StartsWithSegments("/api/streaming") || context.Request.Path.StartsWithSegments("/api/pipelines") || context.Request.Path.StartsWithSegments("/Automations")) && StreamingEndpoints.IsLocalRequest(context))), branch => branch.UseHttpsRedirection());
 
 app.UseRouting();
 
@@ -83,6 +89,7 @@ app.UseRateLimiter();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(20) });
 app.MapEditorBridge();
 app.MapBuildStreaming();
+app.MapPipelines();
 
 app.MapStaticAssets();
 app.MapRazorPages()
