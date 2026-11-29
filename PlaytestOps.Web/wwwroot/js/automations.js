@@ -158,8 +158,8 @@
         function move(direction, trigger) {
             const neighbor = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
             if (!neighbor) return;
-            if (direction < 0) row.before(neighbor);
-            else neighbor.before(row);
+            if (direction < 0) neighbor.before(row);
+            else row.before(neighbor);
             labelSteps();
             (trigger.disabled ? (direction < 0 ? down : up) : trigger).focus();
         }
