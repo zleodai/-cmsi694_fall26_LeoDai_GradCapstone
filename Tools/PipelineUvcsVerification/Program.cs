@@ -83,6 +83,32 @@ await Reject(() => Cm(author, "merge", shelf, "--to=br:" + stage, "--merge", "--
 await Reject(() => Promote(main, conflictSource, stage, independent, "conflict"), "conflict");
 Check(await Head(stage) == independent && File.ReadAllText(marker) == "independent stage edit", "conflict and stale shelf preserved destination");
 
+// A changed-then-restored item keeps a different revision ID even when the merge retains the original identical bytes.
+await Cm(author, "switch", "br:" + main);
+const string revertStage = "/main/revert-stage";
+await Cm(author, "branch", "create", revertStage);
+var revertBinding = binding with { Branches = [main, revertStage] };
+var baseText = File.ReadAllText(marker);
+await File.WriteAllTextAsync(marker, new string('X', baseText.Length));
+await Cm(author, "ci", "--all", "-c=break-prefab");
+var broken = await Head(main);
+Check(!await UvcsPipelineSource.SameTree(binding, $"cs:{conflictSource}@{repo}", $"cs:{broken}@{repo}", ct),
+    "equal-sized files with different bytes are rejected");
+await File.WriteAllTextAsync(marker, baseText);
+var addedFile = Path.Combine(author, "added.txt");
+await File.WriteAllTextAsync(addedFile, "included");
+await Cm(author, "add", addedFile);
+await Cm(author, "ci", "--all", "-c=restore-and-add");
+var restored = await Head(main);
+Check(!await UvcsPipelineSource.SameTree(binding, $"cs:{conflictSource}@{repo}", $"cs:{restored}@{repo}", ct),
+    "structural tree difference blocks equality even alongside a reverted file");
+var revertResult = await source.PromoteAsync(revertBinding, main, restored, revertStage, conflictSource, "revert-stage", ct);
+var nativeDiff = await Cm(author, "diff", $"cs:{restored}", $"cs:{revertResult}", "--format={status} {type} {path}");
+Check(nativeDiff.Contains("C F") && nativeDiff.Contains("marker.txt"), "native diff flags restored identical file revisions as changed");
+await source.PrepareAsync(revertBinding, revertStage, revertResult, ct);
+Check(File.ReadAllText(localMarker) == baseText && File.ReadAllText(Path.Combine(runner, "added.txt")) == "included",
+    $"break-and-revert promotion cs:{restored} -> cs:{revertResult} preserves restored bytes and the new file");
+
 Task<long> Head(string branch) => source.HeadAsync(binding, branch, ct);
 Task<long> Promote(string from, long number, string to, long expected, string operation) =>
     source.PromoteAsync(binding, from, number, to, expected, operation, ct);
