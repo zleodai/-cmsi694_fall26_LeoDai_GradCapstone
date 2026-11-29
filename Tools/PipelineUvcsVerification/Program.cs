@@ -20,7 +20,11 @@ foreach (var path in new[] { runner, author })
 var marker = Path.Combine(author, "marker.txt");
 await File.WriteAllTextAsync(marker, "baseline");
 await Cm(author, "add", "marker.txt");
-await Cm(author, "ci", "marker.txt", "-c=baseline");
+var settings = Path.Combine("ProjectSettings", "ProjectSettings.asset");
+Directory.CreateDirectory(Path.Combine(author, "ProjectSettings"));
+await File.WriteAllTextAsync(Path.Combine(author, settings), "settings");
+await Cm(author, "add", settings);
+await Cm(author, "ci", "--all", "-c=baseline");
 await Cm(author, "branch", "create", stage);
 await Cm(author, "branch", "create", prod);
 Check(await Head(stage) == 1 && await Head(prod) == 1, "empty child branches inherit the base head");
@@ -50,9 +54,35 @@ await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes")
 Check(File.ReadAllText(localMarker) == "forged", "same-length timestamp-preserving edit survived retry");
 await File.WriteAllTextAsync(localMarker, "tested");
 File.SetLastWriteTimeUtc(localMarker, originalTime);
+var localSettings = Path.Combine(runner, settings);
+File.SetLastWriteTimeUtc(localSettings, DateTime.UtcNow.AddMinutes(-20));
+var timestampStatus = await Cm(runner, "status", "--changed", "--wrp", "--xml");
+Check(timestampStatus.Contains("<Type>CH</Type>") && timestampStatus.Contains("ProjectSettings.asset"),
+    "native CH produced solely by touching nested ProjectSettings.asset");
+await source.PrepareAsync(binding, main, 2, ct);
+Check(File.ReadAllText(localSettings) == "settings", "same-revision prepare accepts verified timestamp-only changes");
+var attributes = File.GetAttributes(localSettings);
+File.SetAttributes(localSettings, attributes | FileAttributes.ReadOnly);
+try { await Reject(() => source.PrepareAsync(binding, main, 2, ct), "permissions"); }
+finally { File.SetAttributes(localSettings, attributes); }
+File.Delete(localSettings);
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+Check(!File.Exists(localSettings), "workspace preparation preserves pending deletion");
+await File.WriteAllTextAsync(localSettings, "settings");
+await Cm(runner, "checkout", localSettings);
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+await Cm(runner, "undo", localSettings, "--unchanged");
+File.Move(localSettings, localSettings + ".moved");
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+Check(File.Exists(localSettings + ".moved"), "workspace preparation preserves moved tracked file");
+File.Move(localSettings + ".moved", localSettings);
+File.SetLastWriteTimeUtc(localSettings, DateTime.UtcNow.AddMinutes(-15));
 var buildDir = Directory.CreateDirectory(Path.Combine(runner, "Builds", "PlaytestOps", "fixture"));
 await File.WriteAllTextAsync(Path.Combine(buildDir.FullName, "output.txt"), "generated");
 await source.PrepareAsync(binding, main, 3, ct);
+
+Check(File.ReadAllText(localSettings) == "settings" && File.ReadAllText(localMarker) == "later",
+    "pinned switch succeeds after native timestamp-only CH without losing content");
 
 var staged = await Promote(main, 2, stage, 1, "stage-2");
 var production = await Promote(stage, staged, prod, 1, "prod-stage");
