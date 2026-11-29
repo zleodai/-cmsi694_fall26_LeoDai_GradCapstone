@@ -136,8 +136,57 @@ public sealed class UvcsPipelineSource : IPipelineSource
         return match.Success ? Parse(match.Groups[1].Value) : throw Error("UVCS could not establish merge ancestry. " + preview.Trim()[..Math.Min(240, preview.Trim().Length)]);
     }
 
-    private static async Task<bool> SameTree(PipelineBinding b, string left, string right, CancellationToken ct) =>
-        string.IsNullOrWhiteSpace(await Cm(b, ct, "diff", left, right, "--format={path}"));
+    internal static async Task<bool> SameTree(PipelineBinding b, string left, string right, CancellationToken ct)
+    {
+        var diff = await Cm(b, ct, "diff", left, right, "--repositorypaths", "--comparisonmethod=recognizeall",
+            "--format={status}\t{type}\t{path}\t{baserevid}\t{revid}\t{fsprotection}");
+        foreach (var line in diff.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // Native diff can flag a reverted file solely because its revision IDs differ.
+            var fields = line.TrimEnd('\r').Split('\t');
+            if (fields is not ["C", "F" or "B", var quoted, var from, var to, "\"\""] ||
+                quoted.Length < 4 || !quoted.StartsWith("\"/") || !quoted.EndsWith('"')) return false;
+            string path = quoted[1..^1];
+            if (path.IndexOfAny(['#', '@', ';', '"', '\\']) >= 0 || path.Any(char.IsControl)) return false;
+            var revisions = (await Find(b, "revision", $"where id={Parse(from)} or id={Parse(to)}", ct)).Elements().ToArray();
+            var expectedType = fields[1] == "F" ? "txt" : "bin";
+            if (revisions.Length != 2 || revisions.Any(r => r.Name != "REVISION" || Field(r, "TYPE") != expectedType) ||
+                !revisions.Select(r => Number(r, "ID")).ToHashSet().SetEquals([Parse(from), Parse(to)]) ||
+                revisions.Select(r => Number(r, "ITEMID")).Distinct().Count() != 1 ||
+                revisions.Select(r => Number(r, "SIZE")).Distinct().Count() != 1) return false;
+            foreach (var revision in revisions) CheckRepository(b, revision);
+            var leftProtection = await ReadProtection(b, path, left, from, ct);
+            if (leftProtection is null || leftProtection != await ReadProtection(b, path, right, to, ct)) return false;
+            var leftHash = await HashFile(b, path, left, ct);
+            var rightHash = await HashFile(b, path, right, ct);
+            if (!leftHash.SequenceEqual(rightHash)) return false;
+        }
+        return true;
+    }
+
+    private static async Task<string?> ReadProtection(PipelineBinding b, string path, string spec, string revision, CancellationToken ct)
+    {
+        int slash = path.LastIndexOf('/');
+        string directory = slash == 0 ? "/" : path[..slash];
+        var listing = await Cm(b, ct, "cat", $"serverpath:{directory}#{spec}", "--debug");
+        // Directory debug entries carry revision ID, exact basename (which may include spaces), and protection.
+        var pattern = $@"(?m)^{revision} {Regex.Escape(path[(slash + 1)..])} (-?\d+)\r?$";
+        var matches = Regex.Matches(listing, pattern);
+        return matches.Count == 1 ? matches[0].Groups[1].Value : null;
+    }
+
+    private static async Task<byte[]> HashFile(PipelineBinding b, string path, string spec, CancellationToken ct)
+    {
+        // Use the raw file export for binary data as well as text. Standard-output decoding may alter bytes.
+        var temp = Path.GetTempFileName();
+        try
+        {
+            await Cm(b, ct, "cat", $"serverpath:{path}#{spec}", "--raw", "--file=" + temp);
+            await using var file = File.OpenRead(temp);
+            return await SHA256.HashDataAsync(file, ct);
+        }
+        finally { File.Delete(temp); }
+    }
 
     private static async Task RequireRevision(PipelineBinding b, string branch, long revision, CancellationToken ct)
     {
