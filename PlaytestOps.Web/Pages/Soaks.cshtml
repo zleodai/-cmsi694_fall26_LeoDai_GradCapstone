@@ -14,7 +14,13 @@
 @if (Model.Details is { } details)
 {
     <div class="soak-workspace">
-        <a class="soak-back" asp-page="/Soaks">← Soak tests</a>
+        <nav class="soak-back d-flex gap-3 flex-wrap" aria-label="Soak report navigation">
+            <a asp-page="/Soaks">← Soak tests</a>
+            @if (Model.CanCompare)
+            {
+                <a asp-page="/CompareRuns" asp-route-candidateId="@details.Run.Id">Compare this run</a>
+            }
+        </nav>
         <partial name="_SoakReport" model="details" />
         <section class="soak-timeline" id="soak-timeline" aria-labelledby="soak-timeline-title"
                  data-samples-url="@Url.Page("/Soaks", "Timeline", new { id = details.Run.Id })"
@@ -69,6 +75,7 @@ else
 {
     <h1>Soak tests</h1>
     <p class="page-description">Run a multiplayer session, then inspect each player's performance and logs.</p>
+    <p><a asp-page="/CompareRuns">Compare saved runs</a></p>
     @if (Model.Error is not null)
     {
         <div role="alert" class="alert alert-danger">@Model.Error

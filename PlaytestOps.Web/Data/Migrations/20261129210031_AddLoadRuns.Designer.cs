@@ -212,6 +212,34 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("PlaytestOps.Web.Comparisons.ComparisonBaseline", b =>
+                {
+                    b.Property<string>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Workload")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scenario")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SavedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "Workload", "Scenario");
+
+                    b.HasIndex("RunId", "ProjectId", "Scenario");
+
+                    b.ToTable("ComparisonBaselines", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ComparisonBaselines_Workload", "Workload = 'Soak'");
+                        });
+                });
+
             modelBuilder.Entity("PlaytestOps.Web.Loads.LoadRun", b =>
                 {
                     b.Property<string>("Id")
@@ -750,6 +778,9 @@ namespace PlaytestOps.Web.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("MachineSetupJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("PlayerCount")
                         .HasColumnType("INTEGER");
 
@@ -913,6 +944,16 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Comparisons.ComparisonBaseline", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId", "ProjectId", "Scenario")
+                        .HasPrincipalKey("Id", "ProjectId", "Scenario")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

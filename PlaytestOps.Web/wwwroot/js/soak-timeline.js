@@ -573,5 +573,7 @@
     });
     new ResizeObserver(scheduleDraw).observe(control("charts"));
     new MutationObserver(scheduleDraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const linkedPlayer = new URLSearchParams(location.search).get("playerIndex");
+    if (Array.from(player.options).some(option => option.value === linkedPlayer)) player.value = linkedPlayer;
     refreshSamples(true);
 })();

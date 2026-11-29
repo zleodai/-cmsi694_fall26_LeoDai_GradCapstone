@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Soaks;
 using PlaytestOps.Web.Loads;
@@ -14,6 +15,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UnityBuild> UnityBuilds => Set<UnityBuild>();
     public DbSet<UnityBuildLog> UnityBuildLogs => Set<UnityBuildLog>();
     public DbSet<SoakRun> SoakRuns => Set<SoakRun>();
+    public DbSet<ComparisonBaseline> ComparisonBaselines => Set<ComparisonBaseline>();
     public DbSet<SoakParticipant> SoakParticipants => Set<SoakParticipant>();
     public DbSet<SoakSample> SoakSamples => Set<SoakSample>();
     public DbSet<SoakEvent> SoakEvents => Set<SoakEvent>();
@@ -82,6 +84,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasIndex(run => run.CreatedUtc);
             entity.HasIndex(run => run.AdmissionSlot).IsUnique()
                 .HasFilter("State IN ('Starting','Running','Finalizing','CleaningUp')");
+        });
+        builder.Entity<ComparisonBaseline>(entity =>
+        {
+            entity.HasKey(baseline => new { baseline.ProjectId, baseline.Workload, baseline.Scenario });
+            entity.HasOne<SoakRun>().WithMany()
+                .HasPrincipalKey(run => new { run.Id, run.ProjectId, run.Scenario })
+                .HasForeignKey(baseline => new { baseline.RunId, baseline.ProjectId, baseline.Scenario })
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.ToTable("ComparisonBaselines", table =>
+                table.HasCheckConstraint("CK_ComparisonBaselines_Workload", "Workload = 'Soak'"));
         });
         builder.Entity<SoakParticipant>(entity =>
         {
