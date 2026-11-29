@@ -209,6 +209,34 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("PlaytestOps.Web.Comparisons.ComparisonBaseline", b =>
+                {
+                    b.Property<string>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Workload")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scenario")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SavedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "Workload", "Scenario");
+
+                    b.HasIndex("RunId", "ProjectId", "Scenario");
+
+                    b.ToTable("ComparisonBaselines", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ComparisonBaselines_Workload", "Workload = 'Soak'");
+                        });
+                });
+
             modelBuilder.Entity("PlaytestOps.Web.Models.Playtest", b =>
                 {
                     b.Property<int>("Id")
@@ -516,6 +544,262 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.ToTable("UnityProjects");
                 });
 
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakEvent", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("ElapsedSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PlayerIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("Utc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId", "Sequence");
+
+                    b.ToTable("SoakEvents");
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakParticipant", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CleanupOutcome")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ExitCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ExitedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("InstanceId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ProcessId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ProcessStartedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReadyUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId", "PlayerIndex");
+
+                    b.ToTable("SoakParticipants");
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakPlayerLog", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PlayerTimestamp")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("Utc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId", "Sequence");
+
+                    b.HasIndex("RunId", "Utc", "Sequence");
+
+                    b.ToTable("SoakPlayerLogs");
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakRun", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AdmissionSlot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BuildId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CleanupOutcome")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("ElapsedSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("FinishedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("GraphicsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("GroupId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MachineSetupJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProjectId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReportJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestKey")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scenario")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Seed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("StartedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StopReason")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ThresholdsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Verdict")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdmissionSlot")
+                        .IsUnique()
+                        .HasFilter("State IN ('Starting','Running','Finalizing','CleaningUp')");
+
+                    b.HasIndex("CreatedUtc");
+
+                    b.HasIndex("RequestKey")
+                        .IsUnique();
+
+                    b.ToTable("SoakRuns");
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakSample", b =>
+                {
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerIndex")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AcceptedInputs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ActivityCycles")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AuthoritativeShots")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("CheckpointHash")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("CpuPercent")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("Disconnects")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("DroppedEvents")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("ElapsedSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("Errors")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("GameRttMs")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("GameRttUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("GpuPercent")
+                        .HasColumnType("REAL");
+
+                    b.Property<long?>("PrivateBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("Utc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("WorkingSetBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("RunId", "PlayerIndex", "Sequence");
+
+                    b.ToTable("SoakSamples");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -567,6 +851,16 @@ namespace PlaytestOps.Web.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PlaytestOps.Web.Comparisons.ComparisonBaseline", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId", "ProjectId", "Scenario")
+                        .HasPrincipalKey("Id", "ProjectId", "Scenario")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PlaytestOps.Web.Models.Playtest", b =>
                 {
                     b.HasOne("PlaytestOps.Web.Models.UnityProject", "Project")
@@ -593,6 +887,42 @@ namespace PlaytestOps.Web.Data.Migrations
                     b.HasOne("PlaytestOps.Web.Models.UnityBuild", null)
                         .WithMany()
                         .HasForeignKey("BuildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakEvent", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakParticipant", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakPlayerLog", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PlaytestOps.Web.Soaks.SoakSample", b =>
+                {
+                    b.HasOne("PlaytestOps.Web.Soaks.SoakParticipant", null)
+                        .WithMany()
+                        .HasForeignKey("RunId", "PlayerIndex")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

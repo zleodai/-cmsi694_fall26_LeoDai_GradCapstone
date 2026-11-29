@@ -1,0 +1,58 @@
+@model PlaytestOps.Web.Pages.SoakDetails
+@using PlaytestOps.Web.Formatting
+@{
+    var run = Model.Run;
+    var active = run.State != "Finished";
+    var seconds = Math.Max(0, run.ElapsedSeconds);
+    string Value(double? number) => number?.ToString("0.##") ?? "—";
+    string Time(double elapsed) => TimeSpan.FromSeconds(elapsed).ToString(@"hh\:mm\:ss");
+    string Player(int i) => i == 0 ? "Host" : $"Client {i}";
+    var latest = Model.Samples.GroupBy(s => s.PlayerIndex).ToDictionary(g => g.Key, g => g.MaxBy(s => s.Sequence)!);
+    var status = active ? run.State : run.Verdict;
+}
+<div id="soak-report" hx-get="@(active ? Url.Page("/Soaks", "Progress", new { id = run.Id }) : null)"
+     hx-trigger="@(active ? "every 5s" : null)" hx-swap="outerHTML">
+    <header class="soak-report-head">
+        <h1>Multiplayer soak report</h1>
+        <p class="soak-summary"><strong class="soak-result" data-state="@status">@status</strong> <span>@Time(seconds) of @run.DurationMinutes minutes</span> <span>@Model.Players.Count(p => p.ReadyUtc.HasValue)/@run.PlayerCount players reached gameplay</span></p>
+        <p class="soak-metadata">Requested @PacificTime.FormatUtc(run.CreatedUtc) · @run.Scenario · seed @run.Seed · Build @if (Model.CanOperate) { <a asp-page="/BuildDetails" asp-route-id="@run.BuildId">@run.BuildId</a> } else { <span>@run.BuildId</span> }</p>
+        @if (run.StopReason.Length > 0) { <p>@run.StopReason</p> }
+        @if (Model.CanOperate && run.State is ("Starting" or "Running"))
+        {
+            <form method="post" asp-page="/Soaks" asp-page-handler="Cancel" asp-route-id="@run.Id"><button class="btn btn-outline-secondary" type="submit">Cancel run</button></form>
+        }
+    </header>
+    <section class="vcs-card soak-players"><h2>Players</h2>
+    @if (Model.Players.Count == 0) { <p>Waiting for player processes.</p> }
+    else {
+        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Player</th><th>Confirmed inputs / shots</th><th>Activity cycles</th><th>Last sample</th><th>Errors / departures</th><th>Cleanup</th></tr></thead><tbody>
+        @foreach (var p in Model.Players) {
+            var sample = latest.GetValueOrDefault(p.PlayerIndex);
+            <tr><td>@Player(p.PlayerIndex) @if (Model.CanOperate && p.ProcessId.HasValue) { <span>· PID @p.ProcessId</span> }</td>
+                <td>@(sample?.AcceptedInputs?.ToString() ?? "—") / @(sample?.AuthoritativeShots?.ToString() ?? "—")</td><td>@(sample?.ActivityCycles?.ToString() ?? "—")</td>
+                <td>@(sample is null ? "—" : Time(sample.ElapsedSeconds))</td><td>@(sample?.Errors?.ToString() ?? "—") / @(sample?.Disconnects?.ToString() ?? "—")</td>
+                <td>@(string.IsNullOrEmpty(p.CleanupOutcome) ? "In use" : p.CleanupOutcome) @(p.ExitCode is int code ? $"(code {code})" : "")</td></tr>
+        }
+        </tbody></table></div>
+    }
+    <p>Group cleanup · @(string.IsNullOrEmpty(run.CleanupOutcome) ? "Awaiting teardown" : run.CleanupOutcome)</p>
+    </section>
+    <section class="vcs-card soak-findings"><h2>Thresholds and findings</h2>
+    <p>Memory growth ≤ @Model.Limits.MemoryGrowthMiB MiB after @Model.Limits.WarmupSeconds s warmup · process CPU ≤ @Model.Limits.CpuPercent% over @Model.Limits.CpuWindowSeconds s · client p95 RTT ≤ @Model.Limits.ClientP95RttMs ms · minimum metric coverage @Model.Limits.MinimumCoveragePercent%.</p>
+    @if (Model.Report is { } report) {
+        @if (report.PeakGroupPrivateMiB is double peak) { <p>Peak private memory across all players · @Value(peak) MiB</p> }
+        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Player</th><th>Coverage</th><th>Memory growth</th><th>Mean CPU</th><th>Client p95 RTT</th></tr></thead><tbody>
+        @foreach (var p in report.Players) {
+            <tr><td>@Player(p.PlayerIndex)</td><td>@Value(p.CoveragePercent)%</td><td>@Value(p.MemoryGrowthMiB) MiB</td><td>@Value(p.MeanCpuPercent)%</td><td>@(p.PlayerIndex == 0 ? "Local" : Value(p.P95GameRttMs) + " ms")</td></tr>
+        }
+        </tbody></table></div>
+        @if (report.Findings.Count == 0) { <p>No threshold violations or coverage gaps were recorded.</p> }
+        else { <ul>@foreach (var f in report.Findings) { <li>@Time(f.ElapsedSeconds) · @(f.PlayerIndex is int i ? Player(i) : "Group") · <strong>@f.Metric</strong> · @f.Message Observed @Value(f.Observed) @f.Unit, limit @Value(f.Limit) @f.Unit.</li> }</ul> }
+    }
+    </section>
+    @if (Model.Events.Count > 0) {
+        <section class="vcs-card soak-events"><h2>Recent run events</h2><ul>
+            @foreach (var e in Model.Events.Take(5)) { <li>@Time(e.ElapsedSeconds) · @(e.PlayerIndex is int i ? Player(i) : "Group") · @e.Kind · @e.Message</li> }
+        </ul></section>
+    }
+</div>

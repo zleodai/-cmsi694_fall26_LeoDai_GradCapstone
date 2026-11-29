@@ -1,0 +1,137 @@
+@page
+@model SoaksModel
+@using PlaytestOps.Web.Formatting
+@{ ViewData["Title"] = "Soak tests"; }
+@section Styles {
+    <link rel="stylesheet" href="~/css/soaks.css" asp-append-version="true" />
+}
+@section Scripts {
+    @if (Model.Details is not null)
+    {
+        <script src="~/js/soak-timeline.js" asp-append-version="true" defer></script>
+    }
+}
+@if (Model.Details is { } details)
+{
+    <div class="soak-workspace">
+        <nav class="soak-back d-flex gap-3 flex-wrap" aria-label="Soak report navigation">
+            <a asp-page="/Soaks">← Soak tests</a>
+            @if (Model.CanCompare)
+            {
+                <a asp-page="/CompareRuns" asp-route-candidateId="@details.Run.Id">Compare this run</a>
+            }
+        </nav>
+        <partial name="_SoakReport" model="details" />
+        <section class="soak-timeline" id="soak-timeline" aria-labelledby="soak-timeline-title"
+                 data-samples-url="@Url.Page("/Soaks", "Timeline", new { id = details.Run.Id })"
+                 data-logs-url="@Url.Page("/Soaks", "Logs", new { id = details.Run.Id })">
+            <div class="soak-controls-header">
+                <div><h2 id="soak-timeline-title">Player timeline</h2>
+                    <p>Select a point on a graph to inspect its measurements and nearby logs.</p></div>
+                <label>Player <select id="soak-player" class="form-select">
+                    @for (var i = 0; i < details.Run.PlayerCount; i++)
+                    {
+                        <option value="@i">@(i == 0 ? "Host" : $"Client {i}")</option>
+                    }
+                </select></label>
+            </div>
+            <noscript><p>Enable JavaScript to explore the graphs and timestamped logs. The report summary and findings are available below.</p></noscript>
+            <div class="soak-data-status"><span id="soak-data-status" role="status">Loading measurements…</span>
+                <button id="soak-retry" type="button" class="soak-action" hidden>Retry</button></div>
+            <div class="soak-playhead">
+                <div class="soak-time"><span>Playhead</span><output id="soak-time" for="soak-scrub">00:00</output><time id="soak-utc"></time></div>
+                <div class="soak-transport">
+                    <button type="button" id="soak-play" class="soak-action" disabled>Play replay</button>
+                    <label class="soak-inline">Speed <select id="soak-speed" class="form-select" aria-label="Playback speed"><option value="1">1×</option><option value="4">4×</option><option value="16">16×</option></select></label>
+                    <button type="button" id="soak-live" class="soak-action" hidden>Follow live</button>
+                </div>
+                <label for="soak-scrub" class="visually-hidden">Replay time in seconds</label>
+                <input id="soak-scrub" type="range" min="0" max="0" value="0" step="1" disabled />
+                <div class="soak-axis"><span>00:00</span><span id="soak-end">00:00</span></div>
+            </div>
+            <div class="soak-chart-tools"><p id="soak-window" class="soak-subtle"></p>
+                <label class="soak-inline">Graph window <select id="soak-zoom" class="form-select"><option value="0">Full run</option><option value="300">5 minutes</option><option value="60">1 minute</option><option value="15">15 seconds</option></select></label>
+            </div>
+            <div id="soak-charts" class="soak-charts"></div>
+            <p class="soak-activity" id="soak-activity"></p>
+            <section class="soak-log-panel" aria-labelledby="soak-logs-title">
+                <div class="soak-controls-header">
+                    <div><h3 id="soak-logs-title">Event &amp; log stream</h3><p id="soak-log-window"></p></div>
+                    <div class="soak-log-filters">
+                        <label>Time range <select id="soak-log-scope" class="form-select"><option value="near">Near playhead</option><option value="all">Entire run</option></select></label>
+                        <label>Severity <select id="soak-log-level" class="form-select"><option value="all">All levels</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option></select></label>
+                    </div>
+                </div>
+                <p id="soak-log-status" class="soak-subtle" role="status">Loading logs…</p>
+                <div class="soak-log-scroll" tabindex="0" aria-label="Timestamped log entries">
+                    <ol id="soak-log-list" class="soak-log-list"></ol>
+                </div>
+                <button id="soak-more-logs" type="button" class="soak-action" hidden>Load more entries</button>
+            </section>
+        </section>
+    </div>
+}
+else
+{
+    <h1>Soak tests</h1>
+    <p class="page-description">Run a multiplayer session, then inspect each player's performance and logs.</p>
+    <p><a asp-page="/CompareRuns">Compare saved runs</a></p>
+    @if (Model.Error is not null)
+    {
+        <div role="alert" class="alert alert-danger">@Model.Error
+            @if (Model.ConflictId is not null) { <a asp-page="/Soaks" asp-route-id="@Model.ConflictId">View run</a> }
+        </div>
+    }
+    <div class="soak-index-grid">
+    <section class="vcs-card soak-launch"><h2>New run</h2>
+    @if (!Model.CanOperate)
+    {
+        <p>Start or cancel a run on the dashboard machine. You can follow active runs and open saved reports here.</p>
+    }
+    else if (Model.Builds.Count == 0)
+    {
+        <p>No soak-capable Windows builds are available. Build the KCP arena with the runtime package and its soak adapter, then open this page again.</p>
+        <a asp-page="/Builds">View builds</a>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Start">
+            <input type="hidden" asp-for="RequestKey" />
+            <label class="form-label" asp-for="BuildId">Approved Windows build</label>
+            <select class="form-select mb-3" asp-for="BuildId" required>
+                @foreach (var build in Model.Builds) { <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · @build.Id</option> }
+            </select>
+            <div class="row g-3">
+                <div class="col-sm-4"><label class="form-label" asp-for="PlayerCount">Players, including host</label><input class="form-control" asp-for="PlayerCount" min="2" max="4" required /></div>
+                <div class="col-sm-4"><label class="form-label" asp-for="DurationMinutes">Duration (minutes)</label><input class="form-control" asp-for="DurationMinutes" min="5" max="120" required /></div>
+                <div class="col-sm-4"><label class="form-label" asp-for="Seed">Activity seed</label><input class="form-control" asp-for="Seed" required /></div>
+            </div>
+            <label class="soak-render-option"><input asp-for="RenderGraphics" /> Enable rendering for GPU measurements</label>
+            <p class="soak-field-note">Headless runs measure CPU, memory and game ping. Rendering also exercises the GPU when Windows exposes per-player counters.</p>
+            <details class="my-3"><summary>Scenario and limits</summary>
+                <p>Each arena player moves, turns and fires. New runs sample once per second. More than 30 seconds of stalled activity, unexpected departures or Unity errors fail the run.</p>
+                <div class="row g-3">
+                    <div class="col-sm-4"><label class="form-label" asp-for="MemoryGrowthMiB">Memory growth after warmup (MiB)</label><input class="form-control" type="number" asp-for="MemoryGrowthMiB" min="0" step="any" required /></div>
+                    <div class="col-sm-4"><label class="form-label" asp-for="CpuPercent">Sustained process CPU (%)</label><input class="form-control" type="number" asp-for="CpuPercent" min="0" max="100" step="any" required /></div>
+                    <div class="col-sm-4"><label class="form-label" asp-for="ClientP95RttMs">Client p95 game RTT (ms)</label><input class="form-control" type="number" asp-for="ClientP95RttMs" min="0" step="any" required /></div>
+                </div>
+            </details>
+            <button type="submit" class="btn btn-primary">Start soak test</button>
+        </form>
+    }
+    </section>
+    <section class="vcs-card soak-history"><h2>Recent runs</h2>
+    @if (Model.History.Count == 0) { <p>No soak runs have been saved.</p> }
+    else
+    {
+        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Requested (Pacific)</th><th>Players</th><th>Duration</th><th>Result</th></tr></thead><tbody>
+        @foreach (var run in Model.History) {
+            var status = run.State == "Finished" ? run.Verdict : run.State;
+            <tr><td><a asp-page="/Soaks" asp-route-id="@run.Id">@PacificTime.FormatUtc(run.CreatedUtc)</a></td>
+            <td>@run.PlayerCount</td><td>@run.DurationMinutes min</td><td><strong class="soak-result" data-state="@status">@status</strong></td></tr>
+        }
+        </tbody></table></div>
+    }
+    </section>
+    </div>
+}

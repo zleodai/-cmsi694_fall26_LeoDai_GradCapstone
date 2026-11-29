@@ -1,0 +1,328 @@
+@page
+@model CompareRunsModel
+@{
+    ViewData["Title"] = "Compare runs";
+    var project = Model.Projects.FirstOrDefault(p => p.Id == Model.ProjectId);
+    var baseline = Model.Baseline;
+    var candidate = Model.Candidate;
+    var result = Model.Comparison;
+    var pendingCandidate = baseline is null ? candidate : null;
+    var pendingLabel = pendingCandidate is null ? null : Model.Runs.First(r => r.Id == pendingCandidate.Id).Label;
+    var baselines = pendingCandidate is null
+        ? Model.Runs
+        : Model.Runs.Where(r => r.Id != pendingCandidate.Id && r.Scenario == pendingCandidate.Scenario).ToArray();
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/comparisons.css" asp-append-version="true" />
+}
+@functions {
+    private static string WithUnit(double value, string unit, bool signed = false)
+    {
+        // Retain two significant digits for small differences that would otherwise round to zero.
+        var number = value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "G2" : "0.##");
+        if (signed && value > 0) number = "+" + number;
+        return unit switch
+        {
+            "count" => number,
+            "%" => number + "%",
+            _ => $"{number} {unit}"
+        };
+    }
+
+    private static string Duration(double seconds)
+    {
+        var time = TimeSpan.FromSeconds(Math.Floor(seconds));
+        return time.TotalMinutes >= 1 ? $"{(int)time.TotalMinutes}m {time.Seconds}s" : $"{time.Seconds}s";
+    }
+}
+
+<div class="comparison-page">
+    <header>
+        <h1>Compare runs</h1>
+        <p class="page-description">Compare a soak run against a baseline to see what changed for each player.</p>
+    </header>
+
+    @if (Model.Error is { } error)
+    {
+        <div class="alert alert-danger" role="alert">@error</div>
+    }
+    @if (Model.Notice is { } notice)
+    {
+        <div class="run-notice" role="status">@notice</div>
+    }
+    @if (Model.Projects.Count == 0 && Model.Error is null)
+    {
+        <section class="comparison-panel">
+            <h2>No measured runs yet</h2>
+            <p>Complete a soak run with player measurements to use it as a baseline. A second run lets you compare results.</p>
+            <a asp-page="/Soaks">Open soak tests</a>
+        </section>
+    }
+    else if (Model.Projects.Count > 0)
+    {
+        <section class="comparison-panel" aria-labelledby="select-runs">
+            <h2 id="select-runs">Select runs</h2>
+            @if (Model.Projects.Count > 1 || project is null)
+            {
+                <form class="comparison-field comparison-project" method="get" asp-page="/CompareRuns">
+                    <label for="comparison-project">Project</label>
+                    <div class="comparison-field-controls">
+                        <select id="comparison-project" name="projectId" class="form-select" required>
+                            @foreach (var option in Model.Projects)
+                            {
+                                <option value="@option.Id" selected="@(option.Id == Model.ProjectId)">@option.Label</option>
+                            }
+                        </select>
+                        <button type="submit" class="btn btn-outline-secondary">Show runs</button>
+                    </div>
+                </form>
+            }
+            else
+            {
+                <p class="comparison-project-name">Project · @project.Label</p>
+            }
+            @if (baselines.Count == 0 && pendingCandidate is not null)
+            {
+                <p>Candidate run · <a asp-page="/Soaks" asp-route-id="@pendingCandidate.Id">@pendingLabel</a></p>
+                <p>Complete another measured soak for this project and scenario to use as the baseline.</p>
+                <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the baseline</a>
+            }
+            else if (baselines.Count == 0)
+            {
+                <p>This project has no eligible soak runs. <a asp-page="/Soaks">View soak tests</a></p>
+            }
+            else
+            {
+                <div class="comparison-selectors">
+                    <form class="comparison-field" method="get" asp-page="/CompareRuns">
+                        <input type="hidden" name="projectId" value="@Model.ProjectId" />
+                        @if (pendingCandidate is not null)
+                        {
+                            <input type="hidden" name="candidateId" value="@pendingCandidate.Id" />
+                        }
+                        <label for="comparison-baseline">Baseline run</label>
+                        <select id="comparison-baseline" name="baselineId" class="form-select" required>
+                            <option value="">Choose a baseline</option>
+                            @foreach (var option in baselines)
+                            {
+                                <option value="@option.Id" selected="@(option.Id == Model.BaselineId)">@option.Label@(option.Id == Model.SavedBaselineId ? " · Saved baseline" : "")</option>
+                            }
+                        </select>
+                        <button type="submit" class="btn btn-outline-secondary">@(pendingCandidate is null ? "Use baseline" : "Compare with this baseline")</button>
+                    </form>
+                    <div class="comparison-field">
+                        @if (pendingCandidate is not null)
+                        {
+                            <h3>Candidate run</h3>
+                            <a asp-page="/Soaks" asp-route-id="@pendingCandidate.Id">@pendingLabel</a>
+                            <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the baseline</a>
+                        }
+                        else if (baseline is not null && Model.Candidates.Count > 0)
+                        {
+                            <form class="comparison-field" method="get" asp-page="/CompareRuns">
+                                <input type="hidden" name="projectId" value="@Model.ProjectId" />
+                                <input type="hidden" name="baselineId" value="@baseline.Id" />
+                                <label for="comparison-candidate">Candidate run</label>
+                                <select id="comparison-candidate" name="candidateId" class="form-select" required>
+                                    <option value="">Choose a run to compare</option>
+                                    @foreach (var option in Model.Candidates)
+                                    {
+                                        <option value="@option.Id" selected="@(option.Id == Model.CandidateId)">@option.Label</option>
+                                    }
+                                </select>
+                                <button type="submit" class="btn btn-primary">Compare runs</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <h3>Candidate run</h3>
+                            <p>@(baseline is null ? "Select a baseline to see compatible runs." : "No other compatible run is available. Complete another soak for this project and scenario to compare measurements.")</p>
+                        }
+                    </div>
+                </div>
+            }
+            @if (baseline is not null)
+            {
+                <div class="comparison-save">
+                    @if (baseline.Id == Model.SavedBaselineId)
+                    {
+                        <p>This run is the saved baseline for this project and scenario.</p>
+                    }
+                    else if (Model.CanOperate)
+                    {
+                        <form method="post" asp-page-handler="SaveBaseline">
+                            <input type="hidden" name="projectId" value="@Model.ProjectId" />
+                            <input type="hidden" name="baselineId" value="@baseline.Id" />
+                            <input type="hidden" name="candidateId" value="@Model.CandidateId" />
+                            <button type="submit" class="btn btn-outline-secondary">Save baseline</button>
+                        </form>
+                        <p>Remember <a asp-page="/Soaks" asp-route-id="@baseline.Id">run @(baseline.Id[..Math.Min(8, baseline.Id.Length)])</a> for this project and scenario.</p>
+                    }
+                    else
+                    {
+                        <p>Open the dashboard on its host machine to save this baseline for the project and scenario.</p>
+                    }
+                </div>
+            }
+        </section>
+    }
+
+    @if (result?.Error is { } comparisonError && comparisonError != Model.Error)
+    {
+        <div class="alert alert-danger" role="alert">@comparisonError</div>
+    }
+    @if (baseline is not null && candidate is not null)
+    {
+        <section class="comparison-panel" aria-labelledby="comparison-setup">
+            <h2 id="comparison-setup">Run setup</h2>
+            <div class="comparison-builds">
+                <div>
+                    <h3>Baseline build</h3>
+                    <code>@baseline.BuildId</code>
+                </div>
+                <div>
+                    <h3>Candidate build</h3>
+                    <code>@candidate.BuildId</code>
+                </div>
+            </div>
+            @if (result?.SameBuild == true)
+            {
+                <p>These are separate runs of the same build.</p>
+            }
+            @if (result?.Warnings.Count > 0)
+            {
+                <div class="comparison-warnings">
+                    <h3>Differences and evidence limits</h3>
+                    <ul>
+                        @foreach (var warning in result.Warnings)
+                        {
+                            <li>@warning</li>
+                        }
+                    </ul>
+                </div>
+            }
+            <details class="comparison-details">
+                <summary>View build, workload and machine settings</summary>
+                <table class="comparison-table comparison-setup">
+                    <caption class="visually-hidden">Build identity and test conditions for each run</caption>
+                    <thead><tr><th scope="col">Setting</th><th scope="col">Baseline</th><th scope="col">Candidate</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <th scope="row">Run ID</th>
+                            <td><a asp-page="/Soaks" asp-route-id="@baseline.Id" aria-label="Open baseline run @baseline.Id">@baseline.Id</a></td>
+                            <td><a asp-page="/Soaks" asp-route-id="@candidate.Id" aria-label="Open candidate run @candidate.Id">@candidate.Id</a></td>
+                        </tr>
+                        @{
+                            var settings = new (string Label, string? Baseline, string? Candidate)[]
+                            {
+                                ("Build configuration hash", baseline.BuildRevision, candidate.BuildRevision),
+                                ("Unity version", baseline.UnityVersion, candidate.UnityVersion),
+                                ("Target", baseline.BuildTarget, candidate.BuildTarget),
+                                ("Build profile", baseline.BuildProfile, candidate.BuildProfile),
+                                ("Scenario", baseline.Scenario, candidate.Scenario),
+                                ("Seed", baseline.Seed.ToString(), candidate.Seed.ToString()),
+                                ("Players", baseline.PlayerCount.ToString(), candidate.PlayerCount.ToString()),
+                                ("Planned duration", $"{baseline.ConfiguredMinutes} min", $"{candidate.ConfiguredMinutes} min"),
+                                ("Recorded duration", Duration(baseline.ElapsedSeconds), Duration(candidate.ElapsedSeconds)),
+                                ("Graphics", baseline.GraphicsEnabled ? "Enabled" : "Headless", candidate.GraphicsEnabled ? "Enabled" : "Headless"),
+                                ("Sample interval", $"{baseline.SampleSeconds} s", $"{candidate.SampleSeconds} s"),
+                                ("Machine setup", baseline.MachineSetup, candidate.MachineSetup),
+                                ("Run verdict", baseline.Verdict, candidate.Verdict)
+                            };
+                        }
+                        @foreach (var setting in settings)
+                        {
+                            <tr>
+                                <th scope="row">@setting.Label</th>
+                                <td>@(string.IsNullOrWhiteSpace(setting.Baseline) ? "Unknown" : setting.Baseline)</td>
+                                <td>@(string.IsNullOrWhiteSpace(setting.Candidate) ? "Unknown" : setting.Candidate)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </details>
+        </section>
+        @if (result is { Error: null })
+        {
+            <section class="comparison-results" aria-labelledby="comparison-measurements">
+                <h2 id="comparison-measurements">Player measurements</h2>
+                <p>Both runs cover the first <strong>@Duration(result.WindowSeconds)</strong> of elapsed time. Change is the candidate value minus the baseline.</p>
+                @foreach (var player in result.Players)
+                {
+                    <section class="comparison-panel comparison-player" aria-labelledby="comparison-player-@player.PlayerIndex">
+                        <header>
+                            <h3 id="comparison-player-@player.PlayerIndex">@player.Label</h3>
+                            <div class="comparison-links">
+                                @if (player.PlayerIndex < baseline.PlayerCount)
+                                {
+                                    <a asp-page="/Soaks" asp-route-id="@baseline.Id" asp-route-playerIndex="@player.PlayerIndex" asp-fragment="soak-timeline">Baseline timeline<span class="visually-hidden"> for @player.Label</span></a>
+                                }
+                                @if (player.PlayerIndex < candidate.PlayerCount)
+                                {
+                                    <a asp-page="/Soaks" asp-route-id="@candidate.Id" asp-route-playerIndex="@player.PlayerIndex" asp-fragment="soak-timeline">Candidate timeline<span class="visually-hidden"> for @player.Label</span></a>
+                                }
+                            </div>
+                        </header>
+                        <table class="comparison-table comparison-metrics">
+                            <caption class="visually-hidden">@player.Label measurements in the shared time window</caption>
+                            <thead><tr><th scope="col">Metric</th><th scope="col">Baseline</th><th scope="col">Candidate</th><th scope="col">Change</th></tr></thead>
+                            <tbody>
+                                @foreach (var metric in player.Metrics)
+                                {
+                                    <tr>
+                                        <th scope="row">@metric.Name</th>
+                                        @foreach (var (label, reading) in new[] { ("Baseline", metric.Baseline), ("Candidate", metric.Candidate) })
+                                        {
+                                            <td>
+                                                <span class="comparison-mobile-label" aria-hidden="true">@label</span>
+                                                @if (reading.IsAdequate && reading.Value is double value)
+                                                {
+                                                    <strong>@WithUnit(value, metric.Unit)</strong>
+                                                }
+                                                else
+                                                {
+                                                    <span>Unavailable</span>
+                                                }
+                                                <small>
+                                                    @reading.Count @(reading.Count == 1 ? "sample" : "samples")
+                                                    @if (reading.CoveragePercent is double coverage)
+                                                    {
+                                                        <text> · @WithUnit(coverage, "%") coverage</text>
+                                                    }
+                                                </small>
+                                                @if (!string.IsNullOrWhiteSpace(reading.Reason))
+                                                {
+                                                    <small>@reading.Reason</small>
+                                                }
+                                            </td>
+                                        }
+                                        <td>
+                                            <span class="comparison-mobile-label" aria-hidden="true">Change</span>
+                                            @if (metric.Delta is double delta)
+                                            {
+                                                <strong>@WithUnit(delta, metric.Unit == "%" ? "pp" : metric.Unit, signed: true)</strong>
+                                                @if (metric.RelativeDeltaPercent is double relative)
+                                                {
+                                                    <small>@WithUnit(relative, "%", signed: true) relative</small>
+                                                }
+                                                else
+                                                {
+                                                    <small>Relative change unavailable from a zero baseline.</small>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <span>Unavailable</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </section>
+                }
+                <p class="comparison-note">For percent metrics, absolute change is shown in percentage points (pp). Relative change uses the magnitude of the baseline.</p>
+            </section>
+        }
+    }
+</div>

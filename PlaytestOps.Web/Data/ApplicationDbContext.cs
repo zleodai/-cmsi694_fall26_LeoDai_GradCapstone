@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Models;
+using PlaytestOps.Web.Soaks;
 
 namespace PlaytestOps.Web.Data;
 
@@ -11,11 +13,18 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UnityProject> UnityProjects => Set<UnityProject>();
     public DbSet<UnityBuild> UnityBuilds => Set<UnityBuild>();
     public DbSet<UnityBuildLog> UnityBuildLogs => Set<UnityBuildLog>();
+    public DbSet<SoakRun> SoakRuns => Set<SoakRun>();
+    public DbSet<ComparisonBaseline> ComparisonBaselines => Set<ComparisonBaseline>();
+    public DbSet<SoakParticipant> SoakParticipants => Set<SoakParticipant>();
+    public DbSet<SoakSample> SoakSamples => Set<SoakSample>();
+    public DbSet<SoakEvent> SoakEvents => Set<SoakEvent>();
+    public DbSet<SoakPlayerLog> SoakPlayerLogs => Set<SoakPlayerLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
         ConfigureBuilds(builder);
+        ConfigureSoaks(builder);
         builder.Entity<PlaytestRun>(entity =>
         {
             entity.HasOne(run => run.Playtest).WithMany(test => test.Runs).HasForeignKey(run => run.PlaytestId).OnDelete(DeleteBehavior.Restrict);
@@ -50,6 +59,50 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasKey(item => new { item.BuildId, item.Sequence });
             entity.HasOne<UnityBuild>().WithMany().HasForeignKey(item => item.BuildId).OnDelete(DeleteBehavior.Cascade);
             entity.ToTable("UnityBuildLogs");
+        });
+    }
+
+    private static void ConfigureSoaks(ModelBuilder builder)
+    {
+        builder.Entity<SoakRun>(entity =>
+        {
+            entity.HasKey(run => run.Id);
+            entity.HasIndex(run => run.RequestKey).IsUnique();
+            entity.HasIndex(run => run.CreatedUtc);
+            entity.HasIndex(run => run.AdmissionSlot).IsUnique()
+                .HasFilter("State IN ('Starting','Running','Finalizing','CleaningUp')");
+        });
+        builder.Entity<ComparisonBaseline>(entity =>
+        {
+            entity.HasKey(baseline => new { baseline.ProjectId, baseline.Workload, baseline.Scenario });
+            entity.HasOne<SoakRun>().WithMany()
+                .HasPrincipalKey(run => new { run.Id, run.ProjectId, run.Scenario })
+                .HasForeignKey(baseline => new { baseline.RunId, baseline.ProjectId, baseline.Scenario })
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.ToTable("ComparisonBaselines", table =>
+                table.HasCheckConstraint("CK_ComparisonBaselines_Workload", "Workload = 'Soak'"));
+        });
+        builder.Entity<SoakParticipant>(entity =>
+        {
+            entity.HasKey(player => new { player.RunId, player.PlayerIndex });
+            entity.HasOne<SoakRun>().WithMany().HasForeignKey(player => player.RunId);
+        });
+        builder.Entity<SoakSample>(entity =>
+        {
+            entity.HasKey(sample => new { sample.RunId, sample.PlayerIndex, sample.Sequence });
+            entity.HasOne<SoakParticipant>().WithMany()
+                .HasForeignKey(sample => new { sample.RunId, sample.PlayerIndex });
+        });
+        builder.Entity<SoakEvent>(entity =>
+        {
+            entity.HasKey(entry => new { entry.RunId, entry.Sequence });
+            entity.HasOne<SoakRun>().WithMany().HasForeignKey(entry => entry.RunId);
+        });
+        builder.Entity<SoakPlayerLog>(entity =>
+        {
+            entity.HasKey(entry => new { entry.RunId, entry.Sequence });
+            entity.HasIndex(entry => new { entry.RunId, entry.Utc, entry.Sequence });
+            entity.HasOne<SoakRun>().WithMany().HasForeignKey(entry => entry.RunId);
         });
     }
 }
