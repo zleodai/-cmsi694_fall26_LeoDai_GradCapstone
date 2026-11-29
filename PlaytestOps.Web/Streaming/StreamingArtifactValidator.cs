@@ -12,6 +12,7 @@ public sealed class StreamingArtifact(string executablePath, string projectName,
     public string ProjectName { get; } = projectName;
     public bool SupportsArenaKcp { get; init; }
     public bool SupportsSoak { get; init; }
+    public int? LoadPlayerLimit { get; init; }
     public bool SupportsArenaSteam { get; init; }
     public void Dispose()
     {
@@ -33,7 +34,9 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
         try
         {
             using var marker = JsonDocument.Parse(File.ReadAllText(Path.Combine(Canonical(build.OutputPath), StreamingProtocol.CapabilityFile)));
-            return HasProfile(marker.RootElement, profile) && (profile != "arena-steam" || SteamCapability(marker.RootElement));
+            return profile == StreamingSupervisor.LoadProfile
+                ? LoadCapability(marker.RootElement).HasValue
+                : HasProfile(marker.RootElement, profile) && (profile != "arena-steam" || SteamCapability(marker.RootElement));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         { return false; }
@@ -46,6 +49,27 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
     private static bool SteamCapability(JsonElement marker) =>
         marker.TryGetProperty("steamAppId", out var appId) && appId.TryGetInt32(out var value) && value == 480 &&
         marker.TryGetProperty("steamAdapter", out var adapter) && adapter.GetString() == "steam-arena-v1";
+
+    private static int? LoadCapability(JsonElement marker) =>
+        HasProfile(marker, "arena-kcp") && HasProfile(marker, StreamingSupervisor.LoadProfile) &&
+        marker.TryGetProperty("loadMaxPlayers", out var limit) && limit.ValueKind == JsonValueKind.Number &&
+        limit.TryGetInt32(out var value) && value >= 2 ? value : null;
+
+    // A listing hint. The supervisor checks this field again from the pinned, approved marker.
+    public static int? LoadPlayerLimit(Models.UnityBuild build)
+    {
+        if (CapabilityReason(build) is not null) return null;
+        try
+        {
+            var path = Path.Combine(Canonical(build.OutputPath), StreamingProtocol.CapabilityFile);
+            using var marker = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { MaxDepth = 4 });
+            return LoadCapability(marker.RootElement);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     // Listing is a capability hint; launch always performs full identity/hash validation.
     public static string? CapabilityReason(Models.UnityBuild build)
@@ -152,7 +176,8 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
             }
             return new StreamingArtifact(executable, build.ProjectName, pins) {
                 SupportsArenaKcp = HasProfile(marker.RootElement, "arena-kcp"), SupportsArenaSteam = steam,
-                SupportsSoak = HasProfile(marker.RootElement, StreamingSupervisor.SoakProfile) };
+                SupportsSoak = HasProfile(marker.RootElement, StreamingSupervisor.SoakProfile),
+                LoadPlayerLimit = LoadCapability(marker.RootElement) };
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException or OperationCanceledException)
         {

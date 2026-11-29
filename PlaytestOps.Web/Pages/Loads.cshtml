@@ -1,0 +1,146 @@
+@page
+@model LoadsModel
+@using PlaytestOps.Web.Formatting
+@{ ViewData["Title"] = "Load tests"; }
+@section Styles {
+    <link rel="stylesheet" href="~/css/soaks.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/loads.css" asp-append-version="true" />
+}
+@if (Model.Details is { } details)
+{
+    <div class="load-workspace">
+        <a class="load-back" asp-page="/Loads">← Load tests</a>
+        <partial name="_LoadReport" model="details" />
+    </div>
+}
+else
+{
+    <h1>Load tests</h1>
+    <p class="page-description">Increase the number of active players in one match and measure how the game responds at each stage.</p>
+    @if (Model.Error is not null)
+    {
+        <div role="alert" class="alert alert-danger">
+            @Model.Error
+            @if (Model.ConflictId is not null)
+            {
+                <a asp-page="/Loads" asp-route-id="@Model.ConflictId">View run</a>
+            }
+        </div>
+    }
+    <div class="soak-index-grid">
+        <section class="vcs-card soak-launch" aria-labelledby="new-load-title">
+            <h2 id="new-load-title">New run</h2>
+            @if (!Model.CanOperate)
+            {
+                <p>Use the dashboard machine to start or cancel a load test.</p>
+            }
+            else if (Model.Builds.Count == 0)
+            {
+                <p>No load-capable Windows builds are available. Build the KCP arena with the load adapter to enable this test.</p>
+                <a asp-page="/Builds">View builds</a>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="Start">
+                    <input type="hidden" asp-for="RequestKey" />
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label" asp-for="BuildId">Approved Windows build</label>
+                            <select class="form-select" asp-for="BuildId" required>
+                                @foreach (var build in Model.Builds)
+                                {
+                                    <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · up to @build.PlayerLimit players configured</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" asp-for="Targets">Player targets</label>
+                            <input class="form-control" asp-for="Targets" aria-describedby="load-target-help" maxlength="1024" required />
+                            <p class="form-text mb-0" id="load-target-help">Enter increasing totals separated by commas. Each total includes the playable host. The host and clients run on this machine.</p>
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" asp-for="HoldSeconds">Measure each stage (s)</label>
+                            <input class="form-control" asp-for="HoldSeconds" min="5" max="1800" required />
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" asp-for="SettleSeconds">Settle after joins (s)</label>
+                            <input class="form-control" asp-for="SettleSeconds" min="0" max="300" required />
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" asp-for="JoinBatchSize">Clients per join batch</label>
+                            <input class="form-control" asp-for="JoinBatchSize" min="1" required />
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label" asp-for="JoinIntervalSeconds">Time between batches (s)</label>
+                            <input class="form-control" asp-for="JoinIntervalSeconds" min="0" max="60" required />
+                        </div>
+                    </div>
+                    <div class="form-check mt-3">
+                        <input class="form-check-input" asp-for="GraphicsEnabled" />
+                        <label class="form-check-label" asp-for="GraphicsEnabled">Render the game on each player</label>
+                    </div>
+                    <details class="my-3">
+                        <summary>Activity and thresholds</summary>
+                        <div class="row g-3 mt-0">
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="Seed">Activity seed</label>
+                                <input class="form-control" asp-for="Seed" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="CpuPercent">Host process CPU (% of all cores)</label>
+                                <input class="form-control" asp-for="CpuPercent" type="number" min="0" max="100" step="any" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="ServerPrivateMiB">Host private memory (MiB)</label>
+                                <input class="form-control" asp-for="ServerPrivateMiB" type="number" min="0" step="any" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="ClientP95RttMs">Client p95 game RTT (ms)</label>
+                                <input class="form-control" asp-for="ClientP95RttMs" type="number" min="0" step="any" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="AllowedErrors">Allowed errors per stage</label>
+                                <input class="form-control" asp-for="AllowedErrors" min="0" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="MinimumInputs">Minimum accepted inputs per player</label>
+                                <input class="form-control" asp-for="MinimumInputs" min="1" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="MinimumShots">Minimum confirmed shots per player</label>
+                                <input class="form-control" asp-for="MinimumShots" min="0" required />
+                            </div>
+                        </div>
+                    </details>
+                    <button class="btn btn-primary" type="submit">Start load test</button>
+                </form>
+            }
+        </section>
+        <section class="vcs-card soak-history" aria-labelledby="load-history-title">
+            <h2 id="load-history-title">Recent runs</h2>
+            @if (Model.History.Count == 0)
+            {
+                <p>No load runs have been saved.</p>
+            }
+            else
+            {
+                <div class="vcs-table-wrap">
+                    <table class="vcs-table">
+                        <thead><tr><th scope="col">Requested (Pacific)</th><th scope="col">Player targets</th><th scope="col">Result</th></tr></thead>
+                        <tbody>
+                            @foreach (var run in Model.History)
+                            {
+                                var status = run.State == "Finished" ? run.Verdict : run.State;
+                                <tr>
+                                    <td><a asp-page="/Loads" asp-route-id="@run.Id">@PacificTime.FormatUtc(run.CreatedUtc)</a></td>
+                                    <td>@string.Join(" → ", run.Targets)</td>
+                                    <td><strong class="soak-result" data-state="@status">@status</strong></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    </div>
+}

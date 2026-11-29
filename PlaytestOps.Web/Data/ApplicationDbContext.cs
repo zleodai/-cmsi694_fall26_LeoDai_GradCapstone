@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Soaks;
+using PlaytestOps.Web.Loads;
 
 namespace PlaytestOps.Web.Data;
 
@@ -17,12 +18,24 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<SoakSample> SoakSamples => Set<SoakSample>();
     public DbSet<SoakEvent> SoakEvents => Set<SoakEvent>();
     public DbSet<SoakPlayerLog> SoakPlayerLogs => Set<SoakPlayerLog>();
+    public DbSet<LoadRun> LoadRuns => Set<LoadRun>();
+    public DbSet<LoadSample> LoadSamples => Set<LoadSample>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
         ConfigureBuilds(builder);
         ConfigureSoaks(builder);
+        builder.Entity<LoadRun>(entity =>
+        {
+            entity.HasIndex(run => run.RequestKey).IsUnique();
+            entity.HasIndex(run => run.CreatedUtc);
+        });
+        builder.Entity<LoadSample>(entity =>
+        {
+            entity.HasKey(sample => new { sample.RunId, sample.Sequence });
+            entity.HasOne<LoadRun>().WithMany().HasForeignKey(sample => sample.RunId);
+        });
         builder.Entity<PlaytestRun>(entity =>
         {
             entity.HasOne(run => run.Playtest).WithMany(test => test.Runs).HasForeignKey(run => run.PlaytestId).OnDelete(DeleteBehavior.Restrict);

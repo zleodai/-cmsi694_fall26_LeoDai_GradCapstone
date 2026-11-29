@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Net;
 using PlaytestOps.Web.Streaming;
 using PlaytestOps.Web.Soaks;
+using PlaytestOps.Web.Loads;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -29,6 +30,8 @@ builder.Services.AddAntiforgery(options => options.HeaderName = StreamingProtoco
 builder.Services.AddBuildStreaming();
 builder.Services.AddSingleton<SoakCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<SoakCoordinator>());
+builder.Services.AddSingleton<LoadCoordinator>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<LoadCoordinator>());
 builder.Services.AddSingleton<BridgeRegistry>();
 builder.Services.AddSingleton<SourceService>();
 builder.Services.AddSingleton<IProjectSourceProvider>(provider => provider.GetRequiredService<SourceService>());

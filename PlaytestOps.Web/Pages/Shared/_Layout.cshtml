@@ -31,6 +31,7 @@
                     <a asp-page="/Builds" aria-current="@(currentPage is "/Builds" or "/BuildDetails" or "/DeleteBuild" ? "page" : null)">Builds</a>
                     <a asp-page="/Streaming" aria-current="@(currentPage == "/Streaming" ? "page" : null)">Streaming</a>
                     <a asp-page="/Soaks" aria-current="@(currentPage == "/Soaks" ? "page" : null)">Soak tests</a>
+                    <a asp-page="/Loads" aria-current="@(currentPage == "/Loads" ? "page" : null)">Load tests</a>
                     <a asp-page="/Editors" aria-current="@(currentPage == "/Editors" ? "page" : null)">Editors</a>
                 </div>
                 <button id="theme-toggle" class="btn btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="true" hidden>

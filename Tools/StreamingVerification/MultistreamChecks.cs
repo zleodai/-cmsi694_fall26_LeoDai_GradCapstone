@@ -40,11 +40,15 @@ internal static class MultistreamChecks
         foreach (var source in Directory.GetFiles(Path.GetDirectoryName(executable)!))
             File.Copy(source, Path.Combine(build.OutputPath, Path.GetFullPath(source) == Path.GetFullPath(executable) ? "Player.exe" : Path.GetFileName(source)));
         var buildGuid = Guid.NewGuid().ToString("N");
-        async Task Marker(bool arena, bool soak = false)
+        async Task Marker(bool arena, bool soak = false, int? loadMaxPlayers = null)
         {
+            var profiles = new List<string>();
+            if (arena) profiles.Add("arena-kcp");
+            if (soak) profiles.Add(StreamingSupervisor.SoakProfile);
+            if (loadMaxPlayers.HasValue) profiles.Add(StreamingSupervisor.LoadProfile);
             await File.WriteAllTextAsync(Path.Combine(build.OutputPath, StreamingProtocol.CapabilityFile), JsonSerializer.Serialize(new {
                 protocolVersion = 1, packageVersion = "0.1.0", buildGuid, capture = "framebuffer", input = "input-system", transport = "webrtc",
-                launchProfiles = soak ? new[] { "arena-kcp", StreamingSupervisor.SoakProfile } : arena ? new[] { "arena-kcp" } : Array.Empty<string>() }));
+                launchProfiles = profiles, loadMaxPlayers }));
             var entries = Directory.GetFiles(build.OutputPath).Where(path => path != build.ManifestPath).Select(path => new {
                 path = Path.GetFileName(path), bytes = new FileInfo(path).Length, sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) }).ToArray();
             await File.WriteAllTextAsync(build.ManifestPath, JsonSerializer.Serialize(new { protocolVersion = 1, buildId = build.Id, result = "Succeeded", totalErrors = 0,
@@ -307,6 +311,13 @@ internal static class MultistreamChecks
         check(missing.StatusCode == 400 && missing.Error != null, "legacy KCP builds cannot silently run idle as soak players");
         await Marker(true, true);
         await SoakRunnerChecks.VerifyGroup(supervisor, build.Id, address, scratch, check);
+
+        var loadWithoutCapability = await supervisor.StartLoadAsync(Guid.NewGuid().ToString("N"), build.Id, 4, 32, 17, address, CancellationToken.None);
+        check(loadWithoutCapability.StatusCode == 400, "KCP soak capability does not approve a load run");
+        await Marker(true, true, loadMaxPlayers: 64);
+        check(StreamingArtifactValidator.LoadPlayerLimit(build) == 64, "approved load marker advertises an explicit capacity above 32");
+        LoadRunnerChecks.VerifyStageCoverage(check);
+        await LoadRunnerChecks.VerifyGroup(supervisor, build.Id, address, scratch, check);
 
         await Post("/api/streaming/start", Launch(4));
         await Until(() => supervisor.Snapshots().All(s => s.GameReady), "shutdown fixture readiness");
