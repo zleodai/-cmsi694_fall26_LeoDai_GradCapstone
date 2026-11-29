@@ -220,7 +220,7 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
         return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
     }
 
-    private static void CheckOrdinaryPath(string path)
+    internal static void CheckOrdinaryPath(string path)
     {
         for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

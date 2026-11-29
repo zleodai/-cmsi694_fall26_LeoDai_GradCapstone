@@ -15,7 +15,7 @@ public sealed record BuildUpdate(string BuildId, string BuildToken, int Sequence
 public sealed record BuildRequestResult(string? BuildId, string? Error);
 public sealed record BuildAcknowledgement(string Type, string BuildId, int Sequence, int LogSequence, string Error = "", string State = "");
 
-public sealed class BuildExecutionService(IServiceScopeFactory scopes, BridgeRegistry registry, RunMonitor runs) : BackgroundService
+public sealed partial class BuildExecutionService(IServiceScopeFactory scopes, BridgeRegistry registry, RunMonitor runs) : BackgroundService
 {
     public const int MaximumLogs = 10000;
     public const int MaximumLogCharacters = 8 * 1024 * 1024;
