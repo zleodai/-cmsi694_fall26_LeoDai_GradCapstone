@@ -12,7 +12,7 @@ Configure `Pipelines:Bindings` in the dashboard's host configuration, then resta
     "Bindings": [
       {
         "Id": "arena-runner",
-        "ProjectId": "arena-playtest",
+        "ProjectId": "ab2151ade0004df3a6c700007f000001",
         "Repository": "ArenaGame@localhost:8084",
         "Workspace": "D:\\PlaytestRunners\\ArenaGame",
         "UnityExe": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.6.0f1\\Editor\\Unity.exe",
@@ -23,7 +23,7 @@ Configure `Pipelines:Bindings` in the dashboard's host configuration, then resta
 }
 ```
 
-Use the actual full branch names from UVCS. Create the downstream branches from the same initial game revision for a first run. Check in the project's authored assets, package versions and Unity settings. Use a revision of the PlaytestOps Editor package with the pipeline build entry point and a Windows build configuration with the game's multiplayer scenes enabled. For PlaytestOps Test, include the KCP arena load and soak adapters in that build.
+Copy the game's 32-character `projectId` from `ProjectSettings/PlaytestOps.json` and use the full branch names from UVCS. Create the downstream branches from the same initial game revision for a first run. Check in the project's authored assets, package versions and Unity settings. Use a revision of the PlaytestOps Editor package with the pipeline build entry point and a Windows build configuration with the game's multiplayer scenes enabled. For PlaytestOps Test, include the KCP arena load and soak adapters in that build. If an installed Unity package writes a required project-root file on startup, such as the fixture's `steam_appid.txt`, check it into the game repository so a clean runner can reproduce it.
 
 ## Configure the two rules
 
