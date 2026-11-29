@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("PipelineRulesVerification")]
+
 namespace PlaytestOps.Web.Pipelines;
 
 public sealed class PipelineRuleRecord
