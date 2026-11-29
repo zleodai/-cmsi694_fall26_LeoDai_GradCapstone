@@ -1,0 +1,79 @@
+@page
+@using PlaytestOps.Web.Streaming
+@{
+    ViewData["Title"] = "Automations";
+    var canEdit = StreamingEndpoints.IsLocalRequest(HttpContext);
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/automations.css" asp-append-version="true" />
+}
+
+<div id="automations">
+    <h1>Automations</h1>
+    <p class="page-description">Run ordered checks when a branch receives a new changeset.</p>
+    <p id="automation-connection" role="status" class="automation-message">Loading automations…</p>
+    <noscript><p>Enable JavaScript to view and configure automations.</p></noscript>
+
+    <div class="automation-grid">
+        <section class="vcs-card" aria-labelledby="automation-rules-title">
+            <div class="automation-heading">
+                <h2 id="automation-rules-title">Branch rules</h2>
+                @if (canEdit)
+                {
+                    <button id="automation-new" class="btn btn-primary btn-sm" type="button" disabled>New rule</button>
+                }
+            </div>
+            @if (canEdit)
+            {
+                <p id="automation-no-bindings" class="automation-message" hidden>Configure a pipeline binding to add a branch rule.</p>
+            }
+            else
+            {
+                <p class="automation-message">Open the dashboard on its host machine to edit rules.</p>
+            }
+            <p id="automation-no-rules" class="automation-message" hidden>No branch rules yet.</p>
+            <ul id="automation-rules" class="automation-list"></ul>
+
+            @if (canEdit)
+            {
+                <form id="automation-editor" hidden>
+                    @Html.AntiForgeryToken()
+                    <fieldset id="automation-fields" class="automation-form">
+                        <legend id="automation-editor-title">New rule</legend>
+                        <label class="form-label" for="automation-name">Name</label>
+                        <input class="form-control" id="automation-name" maxlength="128" required />
+                        <label class="form-label" for="automation-binding">Binding</label>
+                        <select class="form-select" id="automation-binding" required></select>
+                        <label class="form-label" for="automation-branch">Branch</label>
+                        <select class="form-select" id="automation-branch" required></select>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="automation-enabled" />
+                            <label class="form-check-label" for="automation-enabled">Enabled</label>
+                        </div>
+                        <h3>Steps</h3>
+                        <ol id="automation-editor-steps" class="automation-steps"></ol>
+                        <div class="automation-buttons">
+                            <button id="automation-add-step" class="btn btn-outline-secondary btn-sm" type="button">Add step</button>
+                        </div>
+                        <div class="automation-buttons">
+                            <button class="btn btn-primary" type="submit">Save rule</button>
+                            <button id="automation-cancel" class="btn btn-outline-secondary" type="button">Cancel</button>
+                        </div>
+                    </fieldset>
+                </form>
+                <p id="automation-save-status" role="status" class="automation-message"></p>
+                <p id="automation-save-error" role="alert" class="automation-message text-danger"></p>
+            }
+        </section>
+
+        <section class="vcs-card" aria-labelledby="automation-runs-title">
+            <h2 id="automation-runs-title">Recent runs</h2>
+            <p id="automation-no-runs" class="automation-message" hidden>No runs yet.</p>
+            <ul id="automation-runs" class="automation-list"></ul>
+        </section>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="~/js/automations.js" asp-append-version="true"></script>
+}
