@@ -183,7 +183,7 @@ namespace PlaytestOps.Editor
                 foreach (var step in report.steps)
                     foreach (var message in step.messages) Append(local, Level(message.type), "[BuildReport: " + step.name + "] " + message.content, "");
                 var summary = report.summary;
-                var succeeded = summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(job.executablePath) && new FileInfo(job.executablePath).Length > 0;
+                var succeeded = summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(local.job.executablePath) && new FileInfo(local.job.executablePath).Length > 0;
                 var manifest = WriteManifest(local.job, enabled, report);
                 lock (Gate)
                 {
