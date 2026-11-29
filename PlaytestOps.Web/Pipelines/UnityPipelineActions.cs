@@ -332,10 +332,10 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
     }
 
     private static string OperationId(PipelineActionContext context, string action) =>
-        Hash($"{context.RunId}\n{context.StepId}\n{action}")[..32].ToLowerInvariant();
+        Hash($"{context.RunId}\n{context.StepId}\n{action}")[..32];
 
     private static string RevisionIdentity(PipelineActionContext context) =>
         Hash($"{context.Binding.Repository}\n{context.Branch}\n{context.Revision.ToString(CultureInfo.InvariantCulture)}");
 
-    private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }
