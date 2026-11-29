@@ -14,15 +14,7 @@
         Soak: "Soak test",
         Promote: "Promote"
     };
-    const dateFormat = new Intl.DateTimeFormat(undefined, {
-        timeZone: "America/Los_Angeles",
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        timeZoneName: "short"
-    });
+    const { formatUtc } = window.PlaytestOpsTime;
     const editor = element("editor");
     const runRows = new Map();
     const ruleRows = new Map();
@@ -348,15 +340,10 @@
         if (target.textContent !== value) target.textContent = value;
     }
 
-    function timestamp(value) {
-        const date = new Date(value);
-        return value && Number.isFinite(date.getTime()) ? dateFormat.format(date) : "";
-    }
-
     function timing(result) {
         const parts = [];
-        if (result.startedUtc) parts.push(`Started ${timestamp(result.startedUtc)}`);
-        if (result.finishedUtc) parts.push(`Finished ${timestamp(result.finishedUtc)}`);
+        if (result.startedUtc) parts.push(`Started ${formatUtc(result.startedUtc)}`);
+        if (result.finishedUtc) parts.push(`Finished ${formatUtc(result.finishedUtc)}`);
         return parts.join(" · ");
     }
 
@@ -458,7 +445,7 @@
         }, (run, row) => {
             setText(row.title, `${run.ruleName} · ${run.branch} · Changeset ${run.revision}`);
             setText(row.status, run.status);
-            setText(row.meta, timestamp(run.createdUtc));
+            setText(row.meta, formatUtc(run.createdUtc));
         });
         element("no-runs").hidden = runs.length > 0;
     }
