@@ -15,6 +15,7 @@ public sealed class SoakRun
     public int Seed { get; set; }
     public bool GraphicsEnabled { get; set; }
     public string ThresholdsJson { get; set; } = SoakThresholds.Default.ToJson();
+    public string? MachineSetupJson { get; set; }
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime? StartedUtc { get; set; }
     public DateTime? FinishedUtc { get; set; }

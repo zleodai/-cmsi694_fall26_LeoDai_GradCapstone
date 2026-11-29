@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Soaks;
@@ -16,6 +17,7 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     public IReadOnlyList<UnityBuild> Builds { get; private set; } = [];
     public IReadOnlyList<SoakRun> History { get; private set; } = [];
     public SoakDetails? Details { get; private set; }
+    public bool CanCompare { get; private set; }
     public string? Error { get; private set; }
     public string? ConflictId { get; private set; }
     public bool CanOperate => StreamingEndpoints.IsLocalRequest(HttpContext);
@@ -29,10 +31,11 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     [BindProperty] public double CpuPercent { get; set; } = SoakThresholds.Default.CpuPercent;
     [BindProperty] public double ClientP95RttMs { get; set; } = SoakThresholds.Default.ClientP95RttMs;
 
-    public async Task<IActionResult> OnGetAsync(string? id, CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(string? id, [FromServices] SoakComparisonReader comparisons, CancellationToken ct)
     {
         if (id is null) await LoadIndexAsync(ct);
         else if ((Details = await GetDetailsAsync(id, ct)) is null) return NotFound();
+        else if (Details.Run.State == "Finished") CanCompare = await comparisons.ProjectOfAsync(id, ct) is not null;
         return Page();
     }
 

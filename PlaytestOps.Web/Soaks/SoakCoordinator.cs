@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Streaming;
 
@@ -114,7 +115,7 @@ public sealed class SoakCoordinator(IServiceScopeFactory scopes, StreamingSuperv
                 return new(null, "Select a successful Windows build that includes the arena soak adapter.", 400);
             var run = new SoakRun { RequestKey = request.RequestKey, BuildId = build.Id, ProjectId = build.ProjectId,
                 PlayerCount = request.PlayerCount, DurationMinutes = request.DurationMinutes, Seed = request.Seed, GraphicsEnabled = request.GraphicsEnabled,
-                ThresholdsJson = request.Thresholds.ToJson() };
+                ThresholdsJson = request.Thresholds.ToJson(), MachineSetupJson = JsonSerializer.Serialize(MachineSetup.Capture()) };
             run.GroupId = run.Id;
             db.SoakRuns.Add(run);
             await db.SaveChangesAsync(ct);

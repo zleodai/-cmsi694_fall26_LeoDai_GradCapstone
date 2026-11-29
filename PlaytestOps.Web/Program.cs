@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Net;
 using PlaytestOps.Web.Streaming;
 using PlaytestOps.Web.Soaks;
+using PlaytestOps.Web.Comparisons;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -22,6 +23,7 @@ sqlite.DataSource = Path.GetFullPath(sqlite.DataSource, builder.Environment.Cont
 Directory.CreateDirectory(Path.GetDirectoryName(sqlite.DataSource)!);
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(sqlite.ToString()));
 builder.Services.AddScoped<IPlaytestService, PlaytestService>();
+builder.Services.AddScoped<SoakComparisonReader>();
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 
 builder.Services.AddRazorPages();

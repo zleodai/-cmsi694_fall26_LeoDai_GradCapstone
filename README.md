@@ -37,3 +37,11 @@ New runs write one sample per player per second to the dashboard's SQLite databa
 Select **Enable rendering for GPU measurements** when starting a run to collect the busiest Windows GPU engine's utilization for each player process. Headless runs omit GPU measurements. A gap indicates missing data. Unity console messages use the player's UTC log timestamp when supported by the build, or the dashboard's UTC receipt time for older builds. Log overflow appears as a warning in the stream.
 
 For unattended qualification on the dashboard machine, `python Tools/SoakVerification/verify.py --help` lists the options for starting a run and verifying its report and released resources. The verifier keeps the evidence local and prints one summary on completion.
+
+### Comparing builds
+
+Open **Soak tests → Compare saved runs**. Select a baseline, click **Use baseline**, then choose a candidate and click **Compare runs**. Both runs must have finished with recorded samples in the same project and scenario. You can also open **Compare this run** on a saved report. On the dashboard machine, saving a baseline makes it the default for that project and scenario after restart. Other devices can view comparisons.
+
+The page shows both build IDs and compares matching players over the shorter recorded duration. Each metric shows its unit, sample count and coverage. The change is candidate minus baseline. Relative change uses the magnitude of the baseline and is unavailable for a zero baseline. Missing counters and insufficient coverage are labeled in the table. Use either timeline link beside a player to investigate the original samples and logs.
+
+Check **Run setup** for changes such as player count, seed, graphics, sampling interval or machine. The build configuration hash identifies Unity build settings. Runs recorded before machine capture was added display **Not recorded**. Staged load runs are outside this release.
