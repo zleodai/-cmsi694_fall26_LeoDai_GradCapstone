@@ -45,6 +45,7 @@ namespace PlaytestOps.Editor
     }
     [Serializable] internal sealed class BuildArtifactManifest
     {
+        public string sourceRevision = "";
         public int protocolVersion = 1; public string buildId = "", requestedUtc = "", finishedUtc = "", unityVersion = "", profilePath = "", activeTarget = "", revision = "", result = "", buildGuid = "";
         public double durationSeconds; public long totalBytes; public int totalWarnings, totalErrors; public bool artifactListTruncated;
         public string[] scenes = new string[0]; public BuildArtifact[] artifacts = new BuildArtifact[0];
@@ -165,19 +166,9 @@ namespace PlaytestOps.Editor
                     if (SceneManager.GetSceneAt(i).isDirty) throw new InvalidOperationException("A scene became modified before execution. Save it in Unity before requesting another build.");
                 var snapshot = WindowsBuildConfiguration.ReadForBuild();
                 if (snapshot.state != "available" || snapshot.revision != local.job.revision) throw new InvalidOperationException("Build configuration changed before execution. No build started.");
-                ValidatePlayerConfiguration(snapshot);
-                var profile = BuildProfile.GetActiveBuildProfile();
-                var scenes = profile != null ? profile.GetScenesForBuild() : EditorBuildSettings.scenes;
-                var enabled = scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
-                if (enabled.Length == 0 || enabled.Any(path => string.IsNullOrEmpty(path) || AssetDatabase.LoadAssetAtPath<SceneAsset>(path) == null))
-                    throw new InvalidOperationException("The effective build scene list has no enabled scenes or contains a missing scene.");
-                if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, EditorUserBuildSettings.activeBuildTarget))
-                    throw new InvalidOperationException("The active Windows build target module is not installed.");
+                var (profile, enabled) = ValidateBuild(snapshot);
                 var output = Path.Combine(ProjectRoot, "Builds", "PlaytestOps", local.job.buildId);
-                ValidateOutputParents();
-                if (Directory.Exists(output) || File.Exists(output)) throw new InvalidOperationException("This build's output folder already exists. It will never be overwritten.");
-                Directory.CreateDirectory(output);
-                using (new FileStream(Path.Combine(output, ".playtestops-build"), FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                PrepareOutput(output);
                 lock (Gate)
                 {
                     local.job.outputPath = output; local.job.executablePath = Path.Combine(output, "Player.exe"); local.job.manifestPath = Path.Combine(output, "build-manifest.json");
@@ -188,27 +179,12 @@ namespace PlaytestOps.Editor
                 capture = true;
                 Append(local, "Debug", "PlaytestOps started local Windows build " + local.job.buildId + ". Effective scenes: " + string.Join(", ", enabled), "");
                 EditorApplication.LockReloadAssemblies(); reloadLocked = true;
-                BuildReport report;
-                if (profile != null)
-                    report = BuildPipeline.BuildPlayer(new BuildPlayerWithProfileOptions { buildProfile = profile, locationPathName = local.job.executablePath, options = BuildOptions.DetailedBuildReport });
-                else
-                    report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = enabled, target = EditorUserBuildSettings.activeBuildTarget,
-                        subtarget = (int)EditorUserBuildSettings.standaloneBuildSubtarget, locationPathName = local.job.executablePath, options = LegacyOptions(local.job.executablePath) | BuildOptions.DetailedBuildReport });
-                if (report == null) throw new InvalidOperationException("Unity did not return a BuildReport.");
+                var report = BuildPlayer(profile, enabled, local.job.executablePath);
                 foreach (var step in report.steps)
                     foreach (var message in step.messages) Append(local, Level(message.type), "[BuildReport: " + step.name + "] " + message.content, "");
                 var summary = report.summary;
-                var succeeded = summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(local.job.executablePath) && new FileInfo(local.job.executablePath).Length > 0;
-                var manifest = new BuildArtifactManifest { buildId = local.job.buildId, requestedUtc = local.job.requestedUtc, finishedUtc = Utc(),
-                    unityVersion = Application.unityVersion, profilePath = local.job.profilePath, activeTarget = local.job.activeTarget, revision = local.job.revision,
-                    result = summary.result.ToString(), buildGuid = summary.guid.ToString(), durationSeconds = summary.totalTime.TotalSeconds,
-                    totalBytes = checked((long)summary.totalSize), totalWarnings = checked((int)summary.totalWarnings), totalErrors = checked((int)summary.totalErrors), scenes = enabled };
-                var files = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Where(path => Path.GetFileName(path) != ".playtestops-build").Take(10001).ToArray();
-                manifest.artifactListTruncated = files.Length > 10000;
-                manifest.artifacts = files.Take(10000).Select(path => new BuildArtifact { path = path.Substring(output.Length + 1).Replace('\\', '/'), bytes = new FileInfo(path).Length,
-                    sha256 = path == local.job.executablePath || IsStreamingIdentityArtifact(path) ? FileHash(path) : "" }).ToArray();
-                using (var file = new FileStream(local.job.manifestPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-                using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(JsonUtility.ToJson(manifest, true));
+                var succeeded = summary.result == BuildResult.Succeeded && summary.totalErrors == 0 && File.Exists(job.executablePath) && new FileInfo(job.executablePath).Length > 0;
+                var manifest = WriteManifest(local.job, enabled, report);
                 lock (Gate)
                 {
                     local.captureComplete = true;
@@ -239,6 +215,96 @@ namespace PlaytestOps.Editor
                     finally { if (reloadLocked) EditorApplication.UnlockReloadAssemblies(); }
                 }
             }
+        }
+
+
+        public static void BuildForPipeline()
+        {
+            if (!Application.isBatchMode || EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64)
+                throw new InvalidOperationException("Pipeline builds require the Windows64 target in batch mode.");
+            var buildId = BatchArgument("-playtestOpsBuildId");
+            var revision = BatchArgument("-playtestOpsSourceRevision");
+            if (!Guid.TryParseExact(buildId, "N", out _) || revision.Length != 64 || !revision.All(Uri.IsHexDigit))
+                throw new ArgumentException("Invalid pipeline build or source identity.");
+            var snapshot = WindowsBuildConfiguration.ReadForBuild();
+            if (snapshot.state != "available" || !snapshot.fields.Any(field => field.editable))
+                throw new InvalidOperationException("Unity could not read the active Windows build configuration.");
+            var (profile, enabled) = ValidateBuild(snapshot);
+            var output = Path.Combine(ProjectRoot, "Builds", "PlaytestOps", buildId);
+            PrepareOutput(output);
+            var job = new BuildJob
+            {
+                buildId = buildId,
+                revision = snapshot.revision,
+                requestedUtc = Utc(),
+                outputPath = output,
+                executablePath = Path.Combine(output, "Player.exe"),
+                manifestPath = Path.Combine(output, "build-manifest.json"),
+                profilePath = profile == null ? "" : AssetDatabase.GetAssetPath(profile),
+                activeTarget = EditorUserBuildSettings.activeBuildTarget.ToString()
+            };
+            var report = BuildPlayer(profile, enabled, job.executablePath);
+            var manifest = WriteManifest(job, enabled, report, revision);
+            if (manifest.result != "Succeeded" || manifest.totalErrors != 0 || !File.Exists(job.executablePath))
+                throw new InvalidOperationException("Unity did not produce a successful runnable Windows64 player. See the build log.");
+        }
+
+        private static string BatchArgument(string name)
+        {
+            var arguments = Environment.GetCommandLineArgs();
+            var index = Array.IndexOf(arguments, name);
+            if (index < 0 || index + 1 == arguments.Length)
+                throw new ArgumentException("Missing " + name);
+            return arguments[index + 1];
+        }
+
+        private static (BuildProfile profile, string[] scenes) ValidateBuild(BuildConfigurationSnapshot snapshot)
+        {
+            ValidatePlayerConfiguration(snapshot);
+            var profile = BuildProfile.GetActiveBuildProfile();
+            var scenes = profile != null ? profile.GetScenesForBuild() : EditorBuildSettings.scenes;
+            var enabled = scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
+            if (enabled.Length == 0 || enabled.Any(path => string.IsNullOrEmpty(path) || AssetDatabase.LoadAssetAtPath<SceneAsset>(path) == null))
+                throw new InvalidOperationException("The effective build scene list has no enabled scenes or contains a missing scene.");
+            if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, EditorUserBuildSettings.activeBuildTarget))
+                throw new InvalidOperationException("The active Windows build target module is not installed.");
+            return (profile, enabled);
+        }
+
+        private static void PrepareOutput(string output)
+        {
+            ValidateOutputParents();
+            if (Directory.Exists(output) || File.Exists(output)) throw new InvalidOperationException("This build's output folder already exists. It will never be overwritten.");
+            Directory.CreateDirectory(output);
+            using (new FileStream(Path.Combine(output, ".playtestops-build"), FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        }
+
+        private static BuildReport BuildPlayer(BuildProfile profile, string[] enabled, string executable)
+        {
+            BuildReport report;
+            if (profile != null)
+                report = BuildPipeline.BuildPlayer(new BuildPlayerWithProfileOptions { buildProfile = profile, locationPathName = executable, options = BuildOptions.DetailedBuildReport });
+            else
+                report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = enabled, target = EditorUserBuildSettings.activeBuildTarget,
+                    subtarget = (int)EditorUserBuildSettings.standaloneBuildSubtarget, locationPathName = executable, options = LegacyOptions(executable) | BuildOptions.DetailedBuildReport });
+            if (report == null) throw new InvalidOperationException("Unity did not return a BuildReport.");
+            return report;
+        }
+
+        private static BuildArtifactManifest WriteManifest(BuildJob job, string[] enabled, BuildReport report, string sourceRevision = "")
+        {
+            var summary = report.summary;
+            var manifest = new BuildArtifactManifest { buildId = job.buildId, requestedUtc = job.requestedUtc, finishedUtc = Utc(),
+                unityVersion = Application.unityVersion, profilePath = job.profilePath, activeTarget = job.activeTarget, revision = job.revision, sourceRevision = sourceRevision,
+                result = summary.result.ToString(), buildGuid = summary.guid.ToString(), durationSeconds = summary.totalTime.TotalSeconds,
+                totalBytes = checked((long)summary.totalSize), totalWarnings = checked((int)summary.totalWarnings), totalErrors = checked((int)summary.totalErrors), scenes = enabled };
+            var files = Directory.EnumerateFiles(job.outputPath, "*", SearchOption.AllDirectories).Where(path => Path.GetFileName(path) != ".playtestops-build").Take(10001).ToArray();
+            manifest.artifactListTruncated = files.Length > 10000;
+            manifest.artifacts = files.Take(10000).Select(path => new BuildArtifact { path = path.Substring(job.outputPath.Length + 1).Replace('\\', '/'), bytes = new FileInfo(path).Length,
+                sha256 = path == job.executablePath || IsStreamingIdentityArtifact(path) ? FileHash(path) : "" }).ToArray();
+            using (var file = new FileStream(job.manifestPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(JsonUtility.ToJson(manifest, true));
+            return manifest;
         }
 
         private static void ValidatePlayerConfiguration(BuildConfigurationSnapshot snapshot)
