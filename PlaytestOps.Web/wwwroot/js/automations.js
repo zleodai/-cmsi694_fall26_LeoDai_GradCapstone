@@ -112,7 +112,10 @@
                 filter.value = values.filter ?? "";
                 filter.maxLength = 1024;
                 filter.name = "filter";
-                parameters.append(field("Unity test filter (optional)", filter, `${id}-filter`));
+                filter.required = true;
+                filter.pattern = '\\s*[^\\s"\\x00-\\x1F\\x7F-\\x9F\\-][^"\\x00-\\x1F\\x7F-\\x9F]*';
+                filter.title = "Enter a Unity Test Framework filter without quotation marks or a leading hyphen.";
+                parameters.append(field("Unity test filter (required)", filter, `${id}-filter`));
             }
             if (kind.value === "Load" || kind.value === "Soak") {
                 const load = kind.value === "Load";
