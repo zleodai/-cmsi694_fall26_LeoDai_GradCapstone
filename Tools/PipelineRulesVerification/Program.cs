@@ -62,6 +62,15 @@ static async Task Check(string scratch, string? legacyFile)
             await db.Database.SqlQueryRaw<int>("SELECT count(*) AS Value FROM AutomationEvent").SingleAsync() == 93, "Original eight jobs and 93 events survive.");
     }
     var b = settings.Bindings.Single();
+    foreach (var mode in new[] { "EditMode", "PlayMode" })
+    {
+        string? ValidateFilter(string? filter) =>
+            PipelineSettings.Validate(new("test selection", b.Id, "/main", true, [new(mode, Filter: filter)]), b);
+        string?[] invalid = [null, "", "   ", "-batchmode", "Suite.\"Test", "Suite.\nTest", new string('a', 1025)];
+        Require(invalid.All(filter => ValidateFilter(filter) != null), $"{mode} rejects missing, unsafe and oversized filters.");
+        Require(ValidateFilter("PlaytestOps.Qualification.ChangesetTests.ReleaseSignalMatchesRevision") == null
+            && ValidateFilter(new string('a', 1024)) == null, $"{mode} accepts catalog filters and the 1024-character boundary.");
+    }
     PipelineRuleRecord Rule(string branch, params PipelineStep[] plan) => new()
     {
         Name = branch, BindingId = b.Id, BindingIdentity = PipelineSettings.Identity(b), Enabled = true,
