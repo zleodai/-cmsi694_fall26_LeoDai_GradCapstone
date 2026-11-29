@@ -51,6 +51,9 @@ public sealed class PipelineSettings
             if (s == null || s.Kind is not ("EditMode" or "PlayMode" or "Style" or "Build" or "Load" or "Soak" or "Promote"))
                 return "Unknown pipeline step.";
             if (s.Filter?.Length > 1024 || s.Filter?.Any(char.IsControl) == true) return "Invalid test filter.";
+            if (s.Kind is "EditMode" or "PlayMode" &&
+                (string.IsNullOrWhiteSpace(s.Filter) || s.Filter.StartsWith('-') || s.Filter.Contains('"')))
+                return $"Enter a {s.Kind} test filter without a leading hyphen or double quotes.";
             if (s.Kind == "Build") built = true;
             if (s.Kind is "Load" or "Soak" && !built) return "Add a build before a load or soak step.";
             if (s.Kind == "Load" && s.Players != null && (s.Players.Length == 0 || s.Players[0] < 2 || s.Players.Zip(s.Players.Skip(1)).Any(p => p.First >= p.Second)))
