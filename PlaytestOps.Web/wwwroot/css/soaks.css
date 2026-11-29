@@ -18,7 +18,7 @@
 }
 .soak-back { grid-area: back; justify-self: start; }
 #soak-report { display: contents; }
-.soak-report-head { grid-area: header; }
+.soak-workspace .soak-report-head { grid-area: header; }
 .soak-workspace :is(h1,h2,h3,h4) { letter-spacing: -.025em; }
 .soak-report-head h1 { margin: .1rem 0 .65rem; font-size: clamp(1.8rem,4vw,2.65rem); }
 .soak-metadata, .soak-report-head > p:last-of-type:not(.soak-summary),

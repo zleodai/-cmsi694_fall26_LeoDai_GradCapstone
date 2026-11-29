@@ -1,3 +1,8 @@
+.container:has(.load-workspace) {
+    max-width: none;
+    padding-inline: clamp(1rem, 2vw, 3rem);
+}
+
 .load-workspace,
 #load-report {
     display: grid;
@@ -17,6 +22,10 @@
     min-width: 64rem;
     table-layout: auto;
     font-variant-numeric: tabular-nums;
+}
+
+.load-stage-table :is(th, td) {
+    overflow-wrap: break-word;
 }
 
 .load-stage-table :is(th, td):first-child {
