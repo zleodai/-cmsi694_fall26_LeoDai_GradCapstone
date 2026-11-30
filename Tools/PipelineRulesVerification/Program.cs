@@ -62,6 +62,7 @@ static async Task Check(string scratch, string? legacyFile)
             await db.Database.SqlQueryRaw<int>("SELECT count(*) AS Value FROM AutomationEvent").SingleAsync() == 93, "Original eight jobs and 93 events survive.");
     }
     var b = settings.Bindings.Single();
+    await GateChecks.RunAsync(scratch, settings, b);
     foreach (var mode in new[] { "EditMode", "PlayMode" })
     {
         string? ValidateFilter(string? filter) =>
@@ -98,6 +99,20 @@ static async Task Check(string scratch, string? legacyFile)
     await Scan(main.Id);
     await Scan(main.Id);
     Require(await db.Set<PipelineRunRecord>().CountAsync() == 1, "Repeated detection saves one run.");
+    var queued = await Run(main.Id, 1);
+    var edited = await db.Set<PipelineRuleRecord>().SingleAsync(r => r.Id == main.Id);
+    edited.Name = "Renamed after detection";
+    edited.Plan = JsonSerializer.Serialize(new PipelineStep[] { new("Style") });
+    await db.SaveChangesAsync();
+    var snapshot = await Run(main.Id, 1);
+    Require(queued.Id == snapshot.Id && snapshot.RuleName == "/main" &&
+        snapshot.Steps.OrderBy(s => s.Ordinal).Select(s => s.Kind).SequenceEqual(["EditMode", "Promote"]) &&
+        snapshot.Steps.Single(s => s.Kind == "EditMode").ReadStep().Filter == "Positive.Test",
+        "Editing a rule preserves the name, order and filter of an already queued run.");
+    edited = await db.Set<PipelineRuleRecord>().SingleAsync(r => r.Id == main.Id);
+    edited.Plan = main.Plan;
+    await db.SaveChangesAsync();
+
     var running = runner.RunNextAsync(ct);
     await actions.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
     Require(!await runner.RunNextAsync(ct), "A second worker cannot enter the active workspace.");
@@ -148,6 +163,30 @@ static async Task Check(string scratch, string? legacyFile)
     await runner.RunNextAsync(ct);
     Require((await Run(main.Id, 8)).Status == "Passed" && source.Publications.Count == before,
         "Restart reconciles a published operation using its saved ID.");
+
+    var production = Rule("/main/prod", new PipelineStep("Style"));
+    production.Cursor = null;
+    db.Add(production);
+    await db.SaveChangesAsync();
+    await Scan(production.Id);
+    var baseline = await db.Set<PipelineRuleRecord>().AsNoTracking().SingleAsync(r => r.Id == production.Id);
+    Require(baseline.Cursor == source.Heads[production.Branch] &&
+        !await db.Set<PipelineRunRecord>().AnyAsync(r => r.RuleId == production.Id),
+        "First detection records the branch head without queueing historical changes.");
+
+    // Keep the head at 201 while returning its history newest first.
+    foreach (var revision in Enumerable.Range(100, 102).Reverse())
+        source.Advance(production.Branch, revision);
+    source.Heads[production.Branch] = 201;
+    async Task<long[]> Revisions() => await db.Set<PipelineRunRecord>().Where(r => r.RuleId == production.Id)
+        .OrderBy(r => r.Revision).Select(r => r.Revision).ToArrayAsync();
+
+    await Scan(production.Id);
+    var firstBatch = Enumerable.Range(100, 100).Select(n => (long)n);
+    Require((await Revisions()).SequenceEqual(firstBatch), "Detection queues the oldest 100 revisions from an unordered backlog.");
+    await Scan(production.Id);
+    Require((await Revisions()).SequenceEqual(firstBatch.Concat([200L, 201L])),
+        "The next scan resumes at the saved cursor without gaps or duplicate runs.");
 }
 
 static void Require(bool value, string message)
