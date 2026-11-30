@@ -26,6 +26,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        Pipelines.PipelineSchema.Configure(builder);
         ConfigureBuilds(builder);
         ConfigureSoaks(builder);
         builder.Entity<LoadRun>(entity =>
