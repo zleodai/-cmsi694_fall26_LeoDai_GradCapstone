@@ -45,12 +45,23 @@ public sealed class UvcsPipelineSource : IPipelineSource
     {
         await RequireRevision(binding, branch, revision, ct);
         var loaded = await InspectWorkspace(binding, ct);
-        await VerifyFiles(binding, loaded, ct);
-        if (loaded == revision) return;
+        await VerifyFiles(binding, loaded.Revision, loaded.Touched, ct);
+        if (loaded.Revision == revision) return;
+        // cm refuses an ordinary pinned switch while even timestamp-only CH rows remain.
+        // Its unchanged filter rechecks content, and is restricted to individually verified tracked files.
+        foreach (var path in loaded.Touched.Keys)
+            await Cm(binding, ct, "undo", Path.Combine(binding.Workspace, path), "--unchanged", "--machinereadable");
+        if (loaded.Touched.Count != 0)
+        {
+            var clean = await InspectWorkspace(binding, ct);
+            if (clean.Revision != loaded.Revision || clean.Touched.Count != 0)
+                throw Error("UVCS workspace has pending changes after timestamp verification.");
+        }
         await Cm(binding, ct, "update", $"--changeset=cs:{revision}", "--dontmerge");
-        if (await InspectWorkspace(binding, ct) != revision)
+        var prepared = await InspectWorkspace(binding, ct);
+        if (prepared.Revision != revision)
             throw Error($"UVCS workspace failed to load {branch} cs:{revision}.");
-        await VerifyFiles(binding, revision, ct);
+        await VerifyFiles(binding, revision, prepared.Touched, ct);
     }
 
     public async Task<long> PromoteAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
@@ -136,8 +147,57 @@ public sealed class UvcsPipelineSource : IPipelineSource
         return match.Success ? Parse(match.Groups[1].Value) : throw Error("UVCS could not establish merge ancestry. " + preview.Trim()[..Math.Min(240, preview.Trim().Length)]);
     }
 
-    private static async Task<bool> SameTree(PipelineBinding b, string left, string right, CancellationToken ct) =>
-        string.IsNullOrWhiteSpace(await Cm(b, ct, "diff", left, right, "--format={path}"));
+    internal static async Task<bool> SameTree(PipelineBinding b, string left, string right, CancellationToken ct)
+    {
+        var diff = await Cm(b, ct, "diff", left, right, "--repositorypaths", "--comparisonmethod=recognizeall",
+            "--format={status}\t{type}\t{path}\t{baserevid}\t{revid}\t{fsprotection}");
+        foreach (var line in diff.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // Native diff can flag a reverted file solely because its revision IDs differ.
+            var fields = line.TrimEnd('\r').Split('\t');
+            if (fields is not ["C", "F" or "B", var quoted, var from, var to, "\"\""] ||
+                quoted.Length < 4 || !quoted.StartsWith("\"/") || !quoted.EndsWith('"')) return false;
+            string path = quoted[1..^1];
+            if (path.IndexOfAny(['#', '@', ';', '"', '\\']) >= 0 || path.Any(char.IsControl)) return false;
+            var revisions = (await Find(b, "revision", $"where id={Parse(from)} or id={Parse(to)}", ct)).Elements().ToArray();
+            var expectedType = fields[1] == "F" ? "txt" : "bin";
+            if (revisions.Length != 2 || revisions.Any(r => r.Name != "REVISION" || Field(r, "TYPE") != expectedType) ||
+                !revisions.Select(r => Number(r, "ID")).ToHashSet().SetEquals([Parse(from), Parse(to)]) ||
+                revisions.Select(r => Number(r, "ITEMID")).Distinct().Count() != 1 ||
+                revisions.Select(r => Number(r, "SIZE")).Distinct().Count() != 1) return false;
+            foreach (var revision in revisions) CheckRepository(b, revision);
+            var leftProtection = await ReadProtection(b, path, left, from, ct);
+            if (leftProtection is null || leftProtection != await ReadProtection(b, path, right, to, ct)) return false;
+            var leftHash = await HashFile(b, path, left, ct);
+            var rightHash = await HashFile(b, path, right, ct);
+            if (!leftHash.SequenceEqual(rightHash)) return false;
+        }
+        return true;
+    }
+
+    private static async Task<string?> ReadProtection(PipelineBinding b, string path, string spec, string revision, CancellationToken ct)
+    {
+        int slash = path.LastIndexOf('/');
+        string directory = slash == 0 ? "/" : path[..slash];
+        var listing = await Cm(b, ct, "cat", $"serverpath:{directory}#{spec}", "--debug");
+        // Directory debug entries carry revision ID, exact basename (which may include spaces), and protection.
+        var pattern = $@"(?m)^{revision} {Regex.Escape(path[(slash + 1)..])} (-?\d+)\r?$";
+        var matches = Regex.Matches(listing, pattern);
+        return matches.Count == 1 ? matches[0].Groups[1].Value : null;
+    }
+
+    private static async Task<byte[]> HashFile(PipelineBinding b, string path, string spec, CancellationToken ct)
+    {
+        // Use the raw file export for binary data as well as text. Standard-output decoding may alter bytes.
+        var temp = Path.GetTempFileName();
+        try
+        {
+            await Cm(b, ct, "cat", $"serverpath:{path}#{spec}", "--raw", "--file=" + temp);
+            await using var file = File.OpenRead(temp);
+            return await SHA256.HashDataAsync(file, ct);
+        }
+        finally { File.Delete(temp); }
+    }
 
     private static async Task RequireRevision(PipelineBinding b, string branch, long revision, CancellationToken ct)
     {
@@ -162,7 +222,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
             throw Error("UVCS response repository differs from the configured repository.");
     }
 
-    private static async Task<long> InspectWorkspace(PipelineBinding b, CancellationToken ct)
+    private static async Task<(long Revision, Dictionary<string, string> Touched)> InspectWorkspace(PipelineBinding b, CancellationToken ct)
     {
         var identity = (await Cm(b, ct, "gwp", b.Workspace, "--extended", "--format={wkpath}{tab}{type}{tab}{dynamic}"))
             .TrimEnd('\r', '\n').Split('\t');
@@ -178,26 +238,36 @@ public sealed class UvcsPipelineSource : IPipelineSource
         var repo = status?.Element("RepSpec");
         if (status?.Name != "Status" || repo is null || Field(repo, "Name") + "@" + Field(repo, "Server") != b.Repository)
             throw Error("UVCS workspace repository differs from the binding.");
+        var touched = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var change in xml.Descendants("Change"))
         {
             var path = Field(change, "Path").Replace('\\', '/');
-            if (Field(change, "Type") is not ("PR" or "IG") || !string.IsNullOrEmpty((string?)change.Element("MergesInfo")) || !Generated(path))
-                throw Error($"UVCS workspace has pending changes at {path}. Preserve or move them before retrying.");
+            var type = Field(change, "Type");
+            if (string.IsNullOrEmpty((string?)change.Element("MergesInfo")))
+            {
+                if (type is "PR" or "IG" && Generated(path)) continue;
+                if (type == "CH" && change.Element("MergesInfo")?.Value == "" && change.Element("OldPath")?.Value == "" &&
+                    change.Element("PrintableMovedPath")?.Value == "" && path.IndexOfAny(['#', '@', ';']) < 0 &&
+                    Field(change, "RevisionType") is "enTextFile" or "enBinaryFile" &&
+                    touched.TryAdd(path, Field(change, "RevisionType"))) continue;
+            }
+            throw Error($"UVCS workspace has pending changes at {path}. Preserve or move them before retrying.");
         }
-        return Number(status, "Changeset");
+        return (Number(status, "Changeset"), touched);
     }
 
     // LDAI-41's repository-tree check catches partial updates and edits hidden by timestamp-based status.
-    private static async Task VerifyFiles(PipelineBinding b, long revision, CancellationToken ct)
+    private static async Task VerifyFiles(PipelineBinding b, long revision, IReadOnlyDictionary<string, string> touched, CancellationToken ct)
     {
-        var tree = await Cm(b, ct, "ls", "/", "-R", "--symlink", $"--tree=cs:{revision}@{b.Repository}",
-            "--format={wkpath}\t{type}\t{repspec}\t{symlinktarget}\t{hashalgorithm}\t{hash}");
+        const string format = "--format={wkpath}\t{type}\t{repspec}\t{symlinktarget}\t{hashalgorithm}\t{hash}\t{chmod}\t{revid}";
+        var tree = await Cm(b, ct, "ls", "/", "-R", "--symlink", $"--tree=cs:{revision}@{b.Repository}", format);
+        int verifiedTouches = 0;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in tree.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             ct.ThrowIfCancellationRequested();
             var fields = line.TrimEnd('\r').Split('\t');
-            if (fields.Length != 6 || !fields[0].StartsWith('/') || !seen.Add(fields[0]) ||
+            if (fields.Length != 8 || !fields[0].StartsWith('/') || !seen.Add(fields[0]) ||
                 fields[2] != "rep:" + b.Repository || fields[3].Length != 0 ||
                 fields[1] is not ("dir" or "txt" or "bin" or "file"))
                 throw Error($"Unsupported UVCS tree entry at cs:{revision}.");
@@ -213,6 +283,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
                 if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                     throw Error($"UVCS workspace contains a reparse point at {fields[0]}.");
             }
+            bool inspectTouch = touched.TryGetValue(fields[0][1..], out var statusType);
             if (fields[1] == "dir")
             {
                 if (!Directory.Exists(path)) throw Error($"Missing UVCS directory {fields[0]}.");
@@ -227,7 +298,22 @@ public sealed class UvcsPipelineSource : IPipelineSource
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (Convert.ToBase64String(await CryptographicOperations.HashDataAsync(algorithm, file, ct)) != fields[5])
                 throw Error($"UVCS workspace has pending changes at {fields[0]} (hash differs from cs:{revision}).");
+            if (!inspectTouch) continue;
+
+            // Windows UVCS does not expose a local POSIX mode. Only accept ordinary files without a pinned POSIX mode.
+            string requiredType = statusType == "enTextFile" ? "txt" : "bin";
+            string workspaceEntry = (await Cm(b, ct, "ls", path, "--symlink", format)).TrimEnd('\r', '\n').Replace('\\', '/');
+            if (fields[1] != requiredType || fields[6] != "NOT_DEFINED" || workspaceEntry != line.TrimEnd('\r')[1..] ||
+                (File.GetAttributes(path) & ~(FileAttributes.Normal | FileAttributes.Archive)) != 0)
+                throw Error($"UVCS workspace has pending changes at {fields[0]} (type, identity or permissions differ).");
+            file.Position = 0;
+            var localHash = await SHA256.HashDataAsync(file, ct);
+            var pinnedHash = await HashFile(b, fields[0], $"cs:{revision}@{b.Repository}", ct);
+            if (!localHash.SequenceEqual(pinnedHash))
+                throw Error($"UVCS workspace has pending changes at {fields[0]} (raw bytes differ).");
+            verifiedTouches++;
         }
+        if (verifiedTouches != touched.Count) throw Error("UVCS workspace has pending changes outside the pinned file tree.");
         if (!seen.Contains("/")) throw Error($"UVCS returned an incomplete tree for cs:{revision}.");
     }
     private static bool Generated(string path)

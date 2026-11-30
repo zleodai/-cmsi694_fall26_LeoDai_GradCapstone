@@ -20,7 +20,11 @@ foreach (var path in new[] { runner, author })
 var marker = Path.Combine(author, "marker.txt");
 await File.WriteAllTextAsync(marker, "baseline");
 await Cm(author, "add", "marker.txt");
-await Cm(author, "ci", "marker.txt", "-c=baseline");
+var settings = Path.Combine("ProjectSettings", "ProjectSettings.asset");
+Directory.CreateDirectory(Path.Combine(author, "ProjectSettings"));
+await File.WriteAllTextAsync(Path.Combine(author, settings), "settings");
+await Cm(author, "add", settings);
+await Cm(author, "ci", "--all", "-c=baseline");
 await Cm(author, "branch", "create", stage);
 await Cm(author, "branch", "create", prod);
 Check(await Head(stage) == 1 && await Head(prod) == 1, "empty child branches inherit the base head");
@@ -50,9 +54,35 @@ await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes")
 Check(File.ReadAllText(localMarker) == "forged", "same-length timestamp-preserving edit survived retry");
 await File.WriteAllTextAsync(localMarker, "tested");
 File.SetLastWriteTimeUtc(localMarker, originalTime);
+var localSettings = Path.Combine(runner, settings);
+File.SetLastWriteTimeUtc(localSettings, DateTime.UtcNow.AddMinutes(-20));
+var timestampStatus = await Cm(runner, "status", "--changed", "--wrp", "--xml");
+Check(timestampStatus.Contains("<Type>CH</Type>") && timestampStatus.Contains("ProjectSettings.asset"),
+    "native CH produced solely by touching nested ProjectSettings.asset");
+await source.PrepareAsync(binding, main, 2, ct);
+Check(File.ReadAllText(localSettings) == "settings", "same-revision prepare accepts verified timestamp-only changes");
+var attributes = File.GetAttributes(localSettings);
+File.SetAttributes(localSettings, attributes | FileAttributes.ReadOnly);
+try { await Reject(() => source.PrepareAsync(binding, main, 2, ct), "permissions"); }
+finally { File.SetAttributes(localSettings, attributes); }
+File.Delete(localSettings);
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+Check(!File.Exists(localSettings), "workspace preparation preserves pending deletion");
+await File.WriteAllTextAsync(localSettings, "settings");
+await Cm(runner, "checkout", localSettings);
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+await Cm(runner, "undo", localSettings, "--unchanged");
+File.Move(localSettings, localSettings + ".moved");
+await Reject(() => source.PrepareAsync(binding, main, 3, ct), "pending changes");
+Check(File.Exists(localSettings + ".moved"), "workspace preparation preserves moved tracked file");
+File.Move(localSettings + ".moved", localSettings);
+File.SetLastWriteTimeUtc(localSettings, DateTime.UtcNow.AddMinutes(-15));
 var buildDir = Directory.CreateDirectory(Path.Combine(runner, "Builds", "PlaytestOps", "fixture"));
 await File.WriteAllTextAsync(Path.Combine(buildDir.FullName, "output.txt"), "generated");
 await source.PrepareAsync(binding, main, 3, ct);
+
+Check(File.ReadAllText(localSettings) == "settings" && File.ReadAllText(localMarker) == "later",
+    "pinned switch succeeds after native timestamp-only CH without losing content");
 
 var staged = await Promote(main, 2, stage, 1, "stage-2");
 var production = await Promote(stage, staged, prod, 1, "prod-stage");
@@ -82,6 +112,32 @@ long independent = await Head(stage);
 await Reject(() => Cm(author, "merge", shelf, "--to=br:" + stage, "--merge", "--no-dst-changes", "--nointeractiveresolution"), "destination");
 await Reject(() => Promote(main, conflictSource, stage, independent, "conflict"), "conflict");
 Check(await Head(stage) == independent && File.ReadAllText(marker) == "independent stage edit", "conflict and stale shelf preserved destination");
+
+// A changed-then-restored item keeps a different revision ID even when the merge retains the original identical bytes.
+await Cm(author, "switch", "br:" + main);
+const string revertStage = "/main/revert-stage";
+await Cm(author, "branch", "create", revertStage);
+var revertBinding = binding with { Branches = [main, revertStage] };
+var baseText = File.ReadAllText(marker);
+await File.WriteAllTextAsync(marker, new string('X', baseText.Length));
+await Cm(author, "ci", "--all", "-c=break-prefab");
+var broken = await Head(main);
+Check(!await UvcsPipelineSource.SameTree(binding, $"cs:{conflictSource}@{repo}", $"cs:{broken}@{repo}", ct),
+    "equal-sized files with different bytes are rejected");
+await File.WriteAllTextAsync(marker, baseText);
+var addedFile = Path.Combine(author, "added.txt");
+await File.WriteAllTextAsync(addedFile, "included");
+await Cm(author, "add", addedFile);
+await Cm(author, "ci", "--all", "-c=restore-and-add");
+var restored = await Head(main);
+Check(!await UvcsPipelineSource.SameTree(binding, $"cs:{conflictSource}@{repo}", $"cs:{restored}@{repo}", ct),
+    "structural tree difference blocks equality even alongside a reverted file");
+var revertResult = await source.PromoteAsync(revertBinding, main, restored, revertStage, conflictSource, "revert-stage", ct);
+var nativeDiff = await Cm(author, "diff", $"cs:{restored}", $"cs:{revertResult}", "--format={status} {type} {path}");
+Check(nativeDiff.Contains("C F") && nativeDiff.Contains("marker.txt"), "native diff flags restored identical file revisions as changed");
+await source.PrepareAsync(revertBinding, revertStage, revertResult, ct);
+Check(File.ReadAllText(localMarker) == baseText && File.ReadAllText(Path.Combine(runner, "added.txt")) == "included",
+    $"break-and-revert promotion cs:{restored} -> cs:{revertResult} preserves restored bytes and the new file");
 
 Task<long> Head(string branch) => source.HeadAsync(binding, branch, ct);
 Task<long> Promote(string from, long number, string to, long expected, string operation) =>
