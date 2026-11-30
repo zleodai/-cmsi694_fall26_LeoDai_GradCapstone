@@ -147,16 +147,19 @@ public sealed class SoakCoordinator(IServiceScopeFactory scopes, StreamingSuperv
         finally { ownership?.Dispose(); admission.Release(); }
     }
 
-    public async Task<bool> CancelAsync(string id, CancellationToken ct)
+    public async Task<bool> CancelAsync(string id, CancellationToken ct, bool waitForCleanup = false)
     {
         await admission.WaitAsync(ct);
+        Task ownedWorker;
         try
         {
             if (id != activeId || worker.IsCompleted) return false;
             cancelRun?.Cancel();
-            return true;
+            ownedWorker = worker;
         }
         finally { admission.Release(); }
+        if (waitForCleanup) await ownedWorker.WaitAsync(ct);
+        return true;
     }
 
     public async Task StopAsync(CancellationToken ct)

@@ -41,12 +41,12 @@ public sealed class UvcsPipelineSource : IPipelineSource
         return changes;
     }
 
-    public async Task PrepareAsync(PipelineBinding binding, string branch, long revision, CancellationToken ct)
+    public async Task<IReadOnlyList<PipelineInput>> PrepareAsync(PipelineBinding binding, string branch, long revision, CancellationToken ct)
     {
         await RequireRevision(binding, branch, revision, ct);
         var loaded = await InspectWorkspace(binding, ct);
-        await VerifyFiles(binding, loaded.Revision, loaded.Touched, ct);
-        if (loaded.Revision == revision) return;
+        var inputs = await VerifyFiles(binding, loaded.Revision, loaded.Touched, ct);
+        if (loaded.Revision == revision) return inputs;
         // cm refuses an ordinary pinned switch while even timestamp-only CH rows remain.
         // Its unchanged filter rechecks content, and is restricted to individually verified tracked files.
         foreach (var path in loaded.Touched.Keys)
@@ -61,40 +61,47 @@ public sealed class UvcsPipelineSource : IPipelineSource
         var prepared = await InspectWorkspace(binding, ct);
         if (prepared.Revision != revision)
             throw Error($"UVCS workspace failed to load {branch} cs:{revision}.");
-        await VerifyFiles(binding, revision, prepared.Touched, ct);
+        return await VerifyFiles(binding, revision, prepared.Touched, ct);
     }
 
-    public async Task<long> PromoteAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
+    private static string PromotionMarker(PipelineBinding binding, string sourceBranch, long sourceRevision,
+        string targetBranch, long expectedTarget, string operationId)
+        => "PlaytestOps promotion " + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{operationId}\n{binding.Repository}\n{sourceBranch}\n{sourceRevision}\n{targetBranch}\n{expectedTarget}")));
+
+    public async Task<long?> ReconcilePromotionAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
         string targetBranch, long expectedTarget, string operationId, CancellationToken ct)
     {
         Validate(binding, targetBranch);
         if (Array.IndexOf(binding.Branches, targetBranch) <= Array.IndexOf(binding.Branches, sourceBranch) || expectedTarget < 0 || string.IsNullOrWhiteSpace(operationId))
             throw Error("Invalid UVCS promotion source, destination or operation ID.");
         await RequireRevision(binding, sourceBranch, sourceRevision, ct);
-        var marker = "PlaytestOps promotion " + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{operationId}\n{binding.Repository}\n{sourceBranch}\n{sourceRevision}\n{targetBranch}\n{expectedTarget}")));
+        var marker = PromotionMarker(binding, sourceBranch, sourceRevision, targetBranch, expectedTarget, operationId);
         string source = $"cs:{sourceRevision}@{binding.Repository}";
-        string destination = $"--to=br:{targetBranch}@{binding.Repository}";
-
-        async Task<long?> Reconcile()
+        var merges = await Find(binding, "merge", $"where srcchangeset={sourceRevision} and dstbranch='br:{targetBranch}'", ct);
+        foreach (var row in merges.Elements("MERGE"))
         {
-            var merges = await Find(binding, "merge", $"where srcchangeset={sourceRevision} and dstbranch='br:{targetBranch}'", ct);
-            foreach (var row in merges.Elements("MERGE"))
-            {
-                if (Field(row, "TYPE") != "merge" || Field(row, "SRCBRANCH") != "br:" + sourceBranch ||
-                    Field(row, "DSTBRANCH") != "br:" + targetBranch || Number(row, "SRCCHANGESET") != sourceRevision)
-                    continue;
-                var result = Number(row, "DSTCHANGESET");
-                bool sameOperation = Field(row, "DSTCOMMENT") == marker;
-                if (!sameOperation && result != await HeadAsync(binding, targetBranch, ct)) continue;
-                if (await SameTree(binding, source, $"cs:{result}@{binding.Repository}", ct)) return result;
-            }
-            return null;
+            if (Field(row, "TYPE") != "merge" || Field(row, "SRCBRANCH") != "br:" + sourceBranch ||
+                Field(row, "DSTBRANCH") != "br:" + targetBranch || Number(row, "SRCCHANGESET") != sourceRevision)
+                continue;
+            var result = Number(row, "DSTCHANGESET");
+            bool sameOperation = Field(row, "DSTCOMMENT") == marker;
+            if (!sameOperation && result != await HeadAsync(binding, targetBranch, ct)) continue;
+            if (await SameTree(binding, source, $"cs:{result}@{binding.Repository}", ct)) return result;
         }
+        return null;
+    }
 
+    public async Task<long> PromoteAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
+        string targetBranch, long expectedTarget, string operationId, CancellationToken ct)
+    {
+        Task<long?> Reconcile() => ReconcilePromotionAsync(binding, sourceBranch, sourceRevision, targetBranch, expectedTarget, operationId, ct);
         if (await Reconcile() is long existing) return existing;
         long actualTarget = await HeadAsync(binding, targetBranch, ct);
         if (actualTarget != expectedTarget) throw Stale(targetBranch, expectedTarget, actualTarget);
 
+        var marker = PromotionMarker(binding, sourceBranch, sourceRevision, targetBranch, expectedTarget, operationId);
+        string source = $"cs:{sourceRevision}@{binding.Repository}";
+        string destination = $"--to=br:{targetBranch}@{binding.Repository}";
         var preview = await Cm(binding, ct, "merge", source, destination, "--machinereadable", "--printcontributors");
         if (Regex.IsMatch(preview, @"(?m)^\S*CONFLICT\b"))
             throw Error($"UVCS merge conflict promoting {sourceBranch} cs:{sourceRevision} to {targetBranch}. No revision was published.");
@@ -257,11 +264,12 @@ public sealed class UvcsPipelineSource : IPipelineSource
     }
 
     // LDAI-41's repository-tree check catches partial updates and edits hidden by timestamp-based status.
-    private static async Task VerifyFiles(PipelineBinding b, long revision, IReadOnlyDictionary<string, string> touched, CancellationToken ct)
+    private static async Task<IReadOnlyList<PipelineInput>> VerifyFiles(PipelineBinding b, long revision, IReadOnlyDictionary<string, string> touched, CancellationToken ct)
     {
         const string format = "--format={wkpath}\t{type}\t{repspec}\t{symlinktarget}\t{hashalgorithm}\t{hash}\t{chmod}\t{revid}";
         var tree = await Cm(b, ct, "ls", "/", "-R", "--symlink", $"--tree=cs:{revision}@{b.Repository}", format);
         int verifiedTouches = 0;
+        var inputs = new List<PipelineInput>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in tree.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -287,6 +295,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
             if (fields[1] == "dir")
             {
                 if (!Directory.Exists(path)) throw Error($"Missing UVCS directory {fields[0]}.");
+                inputs.Add(new(fields[0][1..]));
                 continue;
             }
             var algorithm = fields[4].ToUpperInvariant() switch
@@ -298,6 +307,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (Convert.ToBase64String(await CryptographicOperations.HashDataAsync(algorithm, file, ct)) != fields[5])
                 throw Error($"UVCS workspace has pending changes at {fields[0]} (hash differs from cs:{revision}).");
+            inputs.Add(new(fields[0][1..], algorithm, fields[5]));
             if (!inspectTouch) continue;
 
             // Windows UVCS does not expose a local POSIX mode. Only accept ordinary files without a pinned POSIX mode.
@@ -315,10 +325,11 @@ public sealed class UvcsPipelineSource : IPipelineSource
         }
         if (verifiedTouches != touched.Count) throw Error("UVCS workspace has pending changes outside the pinned file tree.");
         if (!seen.Contains("/")) throw Error($"UVCS returned an incomplete tree for cs:{revision}.");
+        return inputs;
     }
     private static bool Generated(string path)
     {
-        string[] directories = ["Library", "Temp", "Logs", "Builds", "UserSettings", "obj", ".vs", ".idea"];
+        string[] directories = ["Library", "Temp", "Logs", "Build", "Builds", "UserSettings", "obj", ".vs", ".idea"];
         return directories.Contains(path.Split('/')[0], StringComparer.OrdinalIgnoreCase) ||
             (!path.Contains('/') && Path.GetExtension(path).ToLowerInvariant() is ".csproj" or ".sln" or ".slnx");
     }

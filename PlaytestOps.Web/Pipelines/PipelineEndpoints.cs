@@ -26,7 +26,7 @@ internal static class PipelineEndpoints
         });
         routes.MapGet("", async (ApplicationDbContext db, PipelineSettings settings, CancellationToken ct) =>
         {
-            var bindings = settings.Bindings.Select(b => new { b.Id, b.ProjectId, b.Repository, b.Branches });
+            var bindings = settings.Bindings.Select(b => new { b.Id, b.ProjectId, b.Repository, b.Branches, identity = PipelineSettings.Identity(b) });
             var rules = (await db.Set<PipelineRuleRecord>().AsNoTracking().OrderBy(r => r.Name).ToListAsync(ct))
                 .Select(r => new { r.Id, r.Name, r.BindingId, r.Branch, r.Enabled, steps = r.ReadPlan(), r.Cursor, r.ScanError });
             var runs = await db.Set<PipelineRunRecord>().AsNoTracking().OrderByDescending(r => r.CreatedUtc).Take(100)
@@ -48,7 +48,7 @@ internal static class PipelineEndpoints
                 return new { s.Id, s.Kind, s.Status, s.Message, reportUrl = s.ReportUrl ?? evidence.FirstOrDefault()?.url,
                     evidence, s.BuildId, s.ExpectedTarget, s.TargetRevision, s.StartedUtc, s.FinishedUtc, definition.Target, definition.Filter };
             });
-            return Results.Ok(new { r.Id, r.RuleId, r.RuleName, r.BindingId, r.Branch, r.Revision, r.Status, r.CreatedUtc,
+            return Results.Ok(new { r.Id, r.RuleId, r.RuleName, r.BindingId, r.BindingIdentity, r.Branch, r.Revision, r.Status, r.CreatedUtc,
                 r.StartedUtc, r.FinishedUtc, r.Message, steps });
         });
         routes.MapGet("/runs/{id}/evidence/{stepId}/{name}", async (string id, string stepId, string name,

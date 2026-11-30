@@ -39,6 +39,10 @@ public sealed class PipelineSettings
 
     public string StepDirectory(string runId, string stepId) => Path.Combine(EvidenceRoot, runId, stepId);
 
+    internal static bool ValidTestFilter([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? filter) =>
+        !string.IsNullOrWhiteSpace(filter) && filter.Length <= 1024 && !filter.StartsWith('-') &&
+        !filter.Contains('"') && !filter.Any(char.IsControl);
+
     public static string? Validate(PipelineRuleInput input, PipelineBinding? b)
     {
         if (b == null || Array.IndexOf(b.Branches, input.Branch) < 0) return "Select a configured binding and branch.";
@@ -51,8 +55,7 @@ public sealed class PipelineSettings
             if (s == null || s.Kind is not ("EditMode" or "PlayMode" or "Style" or "Build" or "Load" or "Soak" or "Promote"))
                 return "Unknown pipeline step.";
             if (s.Filter?.Length > 1024 || s.Filter?.Any(char.IsControl) == true) return "Invalid test filter.";
-            if (s.Kind is "EditMode" or "PlayMode" &&
-                (string.IsNullOrWhiteSpace(s.Filter) || s.Filter.StartsWith('-') || s.Filter.Contains('"')))
+            if (s.Kind is "EditMode" or "PlayMode" && !ValidTestFilter(s.Filter))
                 return $"Enter a {s.Kind} test filter without a leading hyphen or double quotes.";
             if (s.Kind == "Build") built = true;
             if (s.Kind is "Load" or "Soak" && !built) return "Add a build before a load or soak step.";

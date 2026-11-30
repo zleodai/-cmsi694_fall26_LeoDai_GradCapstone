@@ -80,16 +80,19 @@ public sealed class LoadCoordinator(IServiceScopeFactory scopes, StreamingSuperv
         }
     }
 
-    public async Task<bool> CancelAsync(string id, CancellationToken ct)
+    public async Task<bool> CancelAsync(string id, CancellationToken ct, bool waitForCleanup = false)
     {
         await admission.WaitAsync(ct);
+        Task ownedWorker;
         try
         {
             if (id != activeId || worker.IsCompleted) return false;
             runCancellation?.Cancel();
-            return true;
+            ownedWorker = worker;
         }
         finally { admission.Release(); }
+        if (waitForCleanup) await ownedWorker.WaitAsync(ct);
+        return true;
     }
 
     public async Task StopAsync(CancellationToken ct)

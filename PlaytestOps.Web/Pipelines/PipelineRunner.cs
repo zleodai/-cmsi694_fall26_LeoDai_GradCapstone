@@ -46,7 +46,8 @@ public sealed class PipelineRunner(IServiceScopeFactory scopes, PipelineSettings
             else
                 await ExecuteRun(db, run, b, ct);
             await db.SaveChangesAsync(ct);
-            return true;
+            if (run.Status != "Running") return true;
+            // An unavailable source left this workspace waiting for reconciliation. Try other workspaces before polling again.
         }
         return false;
     }
@@ -105,22 +106,23 @@ public sealed class PipelineRunner(IServiceScopeFactory scopes, PipelineSettings
             budget.CancelAfter(settings.ActionTimeout);
             try
             {
-                // A promotion already in flight can have committed before the service exited.
-                // Its adapter checks the operation ID before any workspace preparation or new mutation.
+                // Recovering a promotion only needs the repository's merge link and tree.
+                IReadOnlyList<PipelineInput> inputs = [];
                 if (!recoveringPromotion)
-                    await source.PrepareAsync(b, run.Branch, run.Revision, budget.Token);
+                    inputs = await source.PrepareAsync(b, run.Branch, run.Revision, budget.Token);
                 if (record.Kind == "Promote")
                 {
-                    record.TargetRevision = await source.PromoteAsync(b, run.Branch, run.Revision,
-                        step.Target!, record.ExpectedTarget!.Value, record.Id, budget.Token);
-                    if (record.TargetRevision <= record.ExpectedTarget) throw new InvalidOperationException("The destination did not advance.");
+                    var revision = await RunPromotion(run, record, b, step.Target!, recoveringPromotion, budget.Token, ct);
+                    if (revision == null) return;
+                    if (revision < record.ExpectedTarget) throw new InvalidOperationException("Verified promotion predates the expected destination.");
+                    record.TargetRevision = revision;
                     record.Message = $"Promoted {run.Branch}@{run.Revision} to {step.Target}@{record.TargetRevision}.";
                 }
                 else
                 {
                     var evidence = settings.StepDirectory(run.Id, record.Id);
                     Directory.CreateDirectory(evidence);
-                    var context = new PipelineActionContext(b, run.Branch, run.Revision, run.Id, record.Id, build, evidence);
+                    var context = new PipelineActionContext(b, run.Branch, run.Revision, run.Id, record.Id, build, evidence, inputs);
                     var result = await actions.ExecuteAsync(step, context, budget.Token);
                     record.Message = result.Message;
                     record.BuildId = result.BuildId;
@@ -128,8 +130,8 @@ public sealed class PipelineRunner(IServiceScopeFactory scopes, PipelineSettings
                     if (!result.Passed) { Finish(run, "Failed", result.Message); return; }
                     if (record.Kind == "Build")
                         build = result.BuildId ?? throw new InvalidOperationException("The build gate supplied no artifact.");
+                    budget.Token.ThrowIfCancellationRequested();
                 }
-                budget.Token.ThrowIfCancellationRequested();
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
@@ -143,6 +145,41 @@ public sealed class PipelineRunner(IServiceScopeFactory scopes, PipelineSettings
             await db.SaveChangesAsync(ct);
         }
         Finish(run, "Passed", $"All {ordered.Length} steps passed for {run.Branch}@{run.Revision}.");
+    }
+
+    private async Task<long?> RunPromotion(PipelineRunRecord run, PipelineStepRecord record, PipelineBinding binding,
+        string target, bool recovering, CancellationToken deadline, CancellationToken stopping)
+    {
+        var expected = record.ExpectedTarget!.Value;
+        if (!recovering)
+        {
+            try
+            {
+                return await source.PromoteAsync(binding, run.Branch, run.Revision, target, expected, record.Id, deadline);
+            }
+            catch (Exception e) when (!stopping.IsCancellationRequested)
+            {
+                record.Message = e is OperationCanceledException ? "The promotion exceeded its configured deadline." : e.Message;
+                logger.LogWarning(e, "Checking the outcome of promotion {Step} after publication failed to return a result.", record.Id);
+            }
+        }
+
+        // UVCS may have committed even if the publishing command timed out. Use a fresh, bounded token for reads only.
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        lookup.CancelAfter(settings.ActionTimeout);
+        long? committed;
+        try
+        {
+            committed = await source.ReconcilePromotionAsync(binding, run.Branch, run.Revision, target, expected, record.Id, lookup.Token);
+        }
+        catch (Exception e) when (!stopping.IsCancellationRequested)
+        {
+            run.Message = "Waiting for UVCS to verify the outcome of the in-flight promotion.";
+            logger.LogWarning(e, "Promotion {Step} remains in flight until its merge link can be checked.", record.Id);
+            return null;
+        }
+        return committed ?? throw new InvalidOperationException(
+            (record.Message ?? "The service stopped during promotion.") + " UVCS returned no matching verified merge.");
     }
 
     private static void Finish(PipelineRunRecord run, string status, string message)

@@ -25,7 +25,7 @@ Configure `Pipelines:Bindings` in the dashboard's host configuration, then resta
 
 Copy the game's 32-character `projectId` from `ProjectSettings/PlaytestOps.json` and use the full branch names from UVCS. Create the downstream branches from the same initial game revision for a first run. Check in the project's authored assets, package versions and Unity settings. Use a revision of the PlaytestOps Editor package with the pipeline build entry point and a Windows build configuration with the game's multiplayer scenes enabled. For PlaytestOps Test, include the KCP arena load and soak adapters in that build. If an installed Unity package writes a required project-root file on startup, such as the fixture's `steam_appid.txt`, check it into the game repository so a clean runner can reproduce it.
 
-The build runs in a disposable copy of the tested project. Embed local packages in `Packages/` or reference them with `file:` paths inside the versioned project. This lets the runner reproduce the package sources and keeps Unity's build-time edits to tracked settings out of the watched workspace.
+Each Edit Mode test step, Play Mode test step and build opens a fresh disposable copy of the pinned revision. The runner copies versioned inputs, including local packages under directories such as `Build/`, and checks the copied file contents against UVCS. Embed local packages in `Packages/` or use relative `file:` references inside the versioned project. Untracked build output and previous Unity imports stay out of each copy. Unity can save assets and settings in its copy while the test XML and Unity logs remain in the run’s evidence directory.
 
 ## Configure the two rules
 
@@ -38,11 +38,13 @@ Open **Automations** on the dashboard machine. Create the Staging rule first so 
 
 For each Unity test step, enter a Unity Test Framework filter, such as the full name of an existing test. The gate requires at least one matching test and a passing result for every case. Open the step's NUnit XML to see which tests actually ran. To gate on code style, add **Style** and configure `trim_trailing_whitespace` or `insert_final_newline` in the game's `.editorconfig`. The report lists violations in authored C# files. A missing applicable rule also fails the step.
 
+When importing an older changeset monitor, PlaytestOps validates its entire test selection. An unsupported filter, such as a parameterized name containing double quotes, leaves the rule disabled with a message on **Automations**. The original monitor keeps its selections and cursor. Edit the rule, choose the replacement steps, and enable it when they cover the intended tests.
+
 Enable both rules, then check in a new change to Main. From the run history, open the Main run, inspect the tests, and follow the resulting Staging changeset. The Staging run builds its revision and passes that build to both multiplayer checks. Open the load and soak reports to inspect the active players, errors, and measurements. The final promotion records the Prod changeset.
 
 The initial cursor begins at the branch head when you first enable a rule. An existing changeset does not itself initiate a fresh qualification. A failed required step blocks downstream steps. Fix the failure in the game, check in a new revision, and follow its new run.
 
-A promotion uses the tested source revision and the destination revision the run observed. If somebody changes the destination during testing, review the new changeset and submit a fresh candidate. The run history retains the refusal and its reason.
+A promotion uses the tested source revision and the destination revision the run observed. A verified equivalent merge already at the destination satisfies the step. An independent destination change blocks it. If publication times out, the runner checks UVCS for the merge link and matching contents. The run stays **Running** while that check is unavailable, and recovery checks the existing operation without issuing a second merge.
 
 ## Verify a completed qualification
 
@@ -52,4 +54,4 @@ From the repository root, run the read-only verifier below against the dashboard
 python Tools/BranchPipelineVerification/verify_chain.py --url http://localhost:5286 --workspace "D:\PlaytestRunners\ArenaGame" --repository ArenaGame@localhost:8084 --main-run MAIN_RUN_ID --staging-run STAGING_RUN_ID --out verified-chain.json
 ```
 
-The verifier reads both Unity XML test results, follows the exact build ID into both multiplayer reports, checks ten measured soak minutes and zero player errors, and compares the promoted changesets' contents through UVCS.
+The verifier resolves each run's saved binding against the dashboard configuration and the requested repository before joining changesets. Separate bindings can identify the same repository. If a binding has been removed or reconfigured, the verifier reports that it cannot establish the run's origin. The verifier then reads both Unity XML test results, follows the exact build ID into both multiplayer reports, checks ten measured soak minutes and zero player errors, and compares the promoted changesets' contents through UVCS.

@@ -24,6 +24,10 @@ var settings = Path.Combine("ProjectSettings", "ProjectSettings.asset");
 Directory.CreateDirectory(Path.Combine(author, "ProjectSettings"));
 await File.WriteAllTextAsync(Path.Combine(author, settings), "settings");
 await Cm(author, "add", settings);
+var package = Path.Combine("Build", "SharedPackage", "package.json");
+Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(author, package))!);
+await File.WriteAllTextAsync(Path.Combine(author, package), """{"name":"com.example.tracked","version":"1.0.0"}""");
+await Cm(author, "add", package);
 await Cm(author, "ci", "--all", "-c=baseline");
 await Cm(author, "branch", "create", stage);
 await Cm(author, "branch", "create", prod);
@@ -79,12 +83,21 @@ File.Move(localSettings + ".moved", localSettings);
 File.SetLastWriteTimeUtc(localSettings, DateTime.UtcNow.AddMinutes(-15));
 var buildDir = Directory.CreateDirectory(Path.Combine(runner, "Builds", "PlaytestOps", "fixture"));
 await File.WriteAllTextAsync(Path.Combine(buildDir.FullName, "output.txt"), "generated");
-await source.PrepareAsync(binding, main, 3, ct);
+var oldOutput = Path.Combine(runner, "Build", "old-output.txt");
+await File.WriteAllTextAsync(oldOutput, "private output");
+var inventory = await source.PrepareAsync(binding, main, 3, ct);
+Check(inventory.Any(input => input.RelativePath == "Build/SharedPackage/package.json" && input.ContentHash != null) &&
+    !inventory.Any(input => input.RelativePath is "Build/old-output.txt" or "Builds/PlaytestOps/fixture/output.txt"),
+    "pinned revision includes tracked Build/ package and omits private build output");
 
 Check(File.ReadAllText(localSettings) == "settings" && File.ReadAllText(localMarker) == "later",
     "pinned switch succeeds after native timestamp-only CH without losing content");
 
+Check(await source.ReconcilePromotionAsync(binding, main, 2, stage, 1, "stage-2", ct) == null && await Head(stage) == 1,
+    "read-only recovery reports an absent merge without publishing a revision");
 var staged = await Promote(main, 2, stage, 1, "stage-2");
+Check(await source.ReconcilePromotionAsync(binding, main, 2, stage, staged, "other-rule", ct) == staged && await Head(stage) == staged,
+    "read-only recovery accepts an equivalent merge at the expected target head");
 var production = await Promote(stage, staged, prod, 1, "prod-stage");
 await source.PrepareAsync(binding, prod, production, ct);
 Check(File.ReadAllText(localMarker) == "tested", $"Main cs:2 -> Staging cs:{staged} -> Prod cs:{production} preserves tested content");
@@ -119,11 +132,13 @@ const string revertStage = "/main/revert-stage";
 await Cm(author, "branch", "create", revertStage);
 var revertBinding = binding with { Branches = [main, revertStage] };
 var baseText = File.ReadAllText(marker);
+await Cm(author, "checkout", marker);
 await File.WriteAllTextAsync(marker, new string('X', baseText.Length));
 await Cm(author, "ci", "--all", "-c=break-prefab");
 var broken = await Head(main);
 Check(!await UvcsPipelineSource.SameTree(binding, $"cs:{conflictSource}@{repo}", $"cs:{broken}@{repo}", ct),
     "equal-sized files with different bytes are rejected");
+await Cm(author, "checkout", marker);
 await File.WriteAllTextAsync(marker, baseText);
 var addedFile = Path.Combine(author, "added.txt");
 await File.WriteAllTextAsync(addedFile, "included");
