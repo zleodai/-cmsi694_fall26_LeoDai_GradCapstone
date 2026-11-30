@@ -1,6 +1,6 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Bridge;
 using PlaytestOps.Web.Data;
 
 namespace PlaytestOps.Web.Streaming;
@@ -120,17 +120,9 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
                 root.GetProperty("artifactListTruncated").GetBoolean() || root.GetProperty("activeTarget").GetString() != build.ActiveTarget ||
                 root.GetProperty("revision").GetString() != build.Revision)
                 throw new InvalidDataException("The manifest does not match the successful build record.");
-            var artifacts = root.GetProperty("artifacts");
-            if (artifacts.ValueKind != JsonValueKind.Array || artifacts.GetArrayLength() > 10000)
-                throw new InvalidDataException("The build manifest has an invalid artifact list.");
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             JsonElement? player = null, capability = null;
-            foreach (var entry in artifacts.EnumerateArray())
+            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root))
             {
-                var relative = entry.GetProperty("path").GetString() ?? "";
-                if (relative.Length is 0 or > 2048 || relative.Contains('\\') || relative.Contains(':') || relative.StartsWith('/') ||
-                    relative.Split('/').Any(part => part is "" or "." or "..") || !seen.Add(relative))
-                    throw new InvalidDataException("The build manifest has an unsafe or duplicate artifact path.");
                 if (relative == "Player.exe") player = entry;
                 if (relative == StreamingProtocol.CapabilityFile) capability = entry;
             }
@@ -146,6 +138,7 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
                 throw new InvalidDataException("The streaming capability does not match the approved build. Rebuild with the runtime SDK.");
             // Verify all producer-populated identity hashes (Mono assemblies,
             // IL2CPP GameAssembly, UnityPlayer and WebRTC native plugin included).
+            var artifacts = root.GetProperty("artifacts");
             foreach (var entry in artifacts.EnumerateArray())
             {
                 var relative = entry.GetProperty("path").GetString()!;
@@ -195,13 +188,8 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
     private static async Task VerifyAsync(string path, JsonElement entry, bool requireHash, List<FileStream> pins, CancellationToken ct)
     {
         var pin = Pin(path, pins);
-        if (pin.Length <= 0 || entry.GetProperty("bytes").GetInt64() != pin.Length)
-            throw new InvalidDataException("An approved build artifact is missing or changed in size.");
-        var expected = entry.GetProperty("sha256").GetString() ?? "";
-        if (expected.Length == 0 && !requireHash) return; // Older manifests hash only the executable; runtime readiness still requires its version/capabilities.
-        if (expected.Length != 64 || !expected.All(Uri.IsHexDigit)) throw new InvalidDataException("An artifact hash is missing or invalid.");
-        var actual = Convert.ToHexString(await SHA256.HashDataAsync(pin, ct));
-        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("An approved build artifact failed SHA-256 validation.");
+        if (pin.Length == 0) throw new InvalidDataException("An approved build artifact is empty.");
+        await BuildManifestArtifacts.VerifyContentsAsync(pin, entry, requireHash, ct);
     }
 
     private static FileStream Pin(string path, List<FileStream> pins)

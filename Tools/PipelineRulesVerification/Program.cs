@@ -8,12 +8,18 @@ using Microsoft.Extensions.Logging;
 using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Pipelines;
 
+if (args is ["-batchmode", ..])
+{
+    Environment.ExitCode = WorkspaceChecks.RunEditorFixture(args);
+    return;
+}
 var scratch = Directory.CreateTempSubdirectory("PlaytestOps-rules-").FullName;
 try { await Check(scratch, args.SingleOrDefault()); }
 finally { SqliteConnection.ClearAllPools(); Directory.Delete(scratch, recursive: true); }
 
 static async Task Check(string scratch, string? legacyFile)
 {
+    if (OperatingSystem.IsWindows()) await WorkspaceChecks.RunAsync(scratch);
     var database = Path.Combine(scratch, "test.sqlite");
     if (legacyFile != null)
     {
@@ -51,6 +57,8 @@ static async Task Check(string scratch, string? legacyFile)
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     var ct = CancellationToken.None;
     await db.Database.MigrateAsync();
+    await ImportAndObservationChecks.RunAsync(settings);
+    await PipelineBuildArtifactChecks.RunAsync(app.Services, scratch);
     if (legacyFile != null)
     {
         await LegacyMonitorImport.ImportAsync(db, settings, ct);
@@ -148,6 +156,72 @@ static async Task Check(string scratch, string? legacyFile)
     await runner.RunNextAsync(ct);
     Require((await Run(main.Id, 8)).Status == "Passed" && source.Publications.Count == before,
         "Restart reconciles a published operation using its saved ID.");
+
+    var secondRule = Rule(main.Branch, new("EditMode", Filter: "Positive.Test"), new("Promote", stage.Branch));
+    secondRule.Cursor = 7;
+    db.Add(secondRule);
+    await db.SaveChangesAsync();
+    await Scan(secondRule.Id);
+    await runner.RunNextAsync(ct);
+    var equivalent = await Run(secondRule.Id, 8);
+    var reconciled = equivalent.Steps.Single(s => s.Kind == "Promote");
+    Require(equivalent.Status == "Passed" && reconciled.TargetRevision == source.Heads[stage.Branch]
+        && reconciled.TargetRevision == reconciled.ExpectedTarget && source.Publications.Count == before,
+        "A second rule passes when UVCS verifies an equivalent merge at the expected head.");
+
+    source.Advance(main.Branch, 10);
+    await Scan(main.Id);
+    source.BeforePublish = token => throw new OperationCanceledException(token);
+    await runner.RunNextAsync(ct);
+    var timedOut = await Run(main.Id, 10);
+    Require(timedOut.Status == "Failed" && timedOut.Message!.Contains("deadline")
+        && timedOut.Steps.Single(s => s.Kind == "Promote").TargetRevision == null && source.Publications.Count == before,
+        "A pre-commit timeout fails after read-only lookup confirms no matching merge.");
+    source.BeforePublish = null;
+
+    source.Advance(main.Branch, 11);
+    await Scan(main.Id);
+    CancellationToken publicationToken = default;
+    source.AfterPublish = token =>
+    {
+        publicationToken = token;
+        throw new OperationCanceledException(token);
+    };
+    await runner.RunNextAsync(ct);
+    var timedOutAfterCommit = await Run(main.Id, 11);
+    Require(timedOutAfterCommit.Status == "Passed" && timedOutAfterCommit.Steps.Single(s => s.Kind == "Promote").TargetRevision == source.Heads[stage.Branch]
+        && source.LastLookupToken.CanBeCanceled && source.LastLookupToken != publicationToken && source.Publications.Count == before + 1,
+        "A post-commit timeout verifies the merge with a fresh budget and records the actual destination.");
+
+    source.Advance(main.Branch, 13);
+    await Scan(main.Id);
+    source.LookupUnavailable = true;
+    Require(!await runner.RunNextAsync(ct), "An unavailable merge lookup defers to the next poll.");
+    var uncertain = await Run(main.Id, 13);
+    Require(uncertain.Status == "Running" && uncertain.Steps.Single(s => s.Kind == "Promote").Status == "Running",
+        "A transient read failure cannot mark an already published change as failed.");
+    var writes = source.PromotionAttempts;
+    var preparations = source.Preparations.Count;
+    source.LookupUnavailable = false;
+    var restarted = ActivatorUtilities.CreateInstance<PipelineRunner>(app.Services);
+    using (restarted) await restarted.RunNextAsync(ct);
+    Require((await Run(main.Id, 13)).Status == "Passed" && source.PromotionAttempts == writes && source.Preparations.Count == preparations,
+        "A restarted worker verifies the uncertain publication without preparing files or invoking promotion again.");
+
+    source.Advance(main.Branch, 15);
+    await Scan(main.Id);
+    var staleRecord = await Run(main.Id, 15);
+    staleRecord.Status = "Running";
+    staleRecord.Steps.Single(s => s.Kind == "EditMode").Status = "Passed";
+    var stalePromotion = staleRecord.Steps.Single(s => s.Kind == "Promote");
+    stalePromotion.Status = "Running";
+    stalePromotion.ExpectedTarget = source.Heads[stage.Branch];
+    source.Publications.Add(stalePromotion.Id, (main.Branch, 15, stage.Branch, stalePromotion.ExpectedTarget.Value - 1));
+    await db.SaveChangesAsync();
+    await runner.RunNextAsync(ct);
+    var rejected = await Run(main.Id, 15);
+    Require(rejected.Status == "Failed" && rejected.Message!.Contains("predates") && rejected.Steps.Single(s => s.Kind == "Promote").TargetRevision == null,
+        "A recovered merge below the saved destination revision still fails.");
 }
 
 static void Require(bool value, string message)
@@ -159,28 +233,47 @@ static void Require(bool value, string message)
 sealed class SourceFake : IPipelineSource
 {
     public Dictionary<string, long> Heads { get; } = new() { ["/main"] = 0, ["/main/staging"] = 0, ["/main/prod"] = 0 };
-    public Dictionary<string, long> Publications { get; } = [];
+    public Dictionary<string, (string Source, long Revision, string Target, long Result)> Publications { get; } = [];
+    public int PromotionAttempts { get; private set; }
+    public Action<CancellationToken>? BeforePublish;
+    public Action<CancellationToken>? AfterPublish;
+    public bool LookupUnavailable;
+    public CancellationToken LastLookupToken { get; private set; }
     public List<long> Preparations { get; } = [];
     private readonly List<PipelineChange> changes = [];
     public void Advance(string branch, long revision) { Heads[branch] = revision; changes.Add(new(revision, branch)); }
     public Task<long> HeadAsync(PipelineBinding b, string branch, CancellationToken ct) => Task.FromResult(Heads[branch]);
     public Task<IReadOnlyList<PipelineChange>> ChangesAsync(PipelineBinding b, string branch, long after, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PipelineChange>>(changes.Where(c => c.Branch == branch && c.Number > after).ToList());
-    public Task PrepareAsync(PipelineBinding b, string branch, long revision, CancellationToken ct)
+    public Task<IReadOnlyList<PipelineInput>> PrepareAsync(PipelineBinding b, string branch, long revision, CancellationToken ct)
     {
         if (!changes.Contains(new(revision, branch))) throw new Exception("Unknown changeset.");
         Preparations.Add(revision);
-        return Task.CompletedTask;
+        return Task.FromResult<IReadOnlyList<PipelineInput>>([]);
     }
     public Task<long> PromoteAsync(PipelineBinding b, string source, long revision, string target, long expected, string id, CancellationToken ct)
     {
-        if (Publications.TryGetValue(id, out var existing)) return Task.FromResult(existing);
+        PromotionAttempts++;
+        if (VerifiedMerge(source, revision, target, id) is long existing) return Task.FromResult(existing);
         if (Heads[target] != expected) throw new InvalidOperationException("Stale destination.");
+        BeforePublish?.Invoke(ct);
         var next = Heads.Values.Max() + 1;
         Advance(target, next);
-        Publications.Add(id, next);
+        Publications.Add(id, (source, revision, target, next));
+        AfterPublish?.Invoke(ct);
         return Task.FromResult(next);
     }
+
+    public Task<long?> ReconcilePromotionAsync(PipelineBinding b, string source, long revision, string target, long expected, string id, CancellationToken ct)
+    {
+        LastLookupToken = ct;
+        if (LookupUnavailable) throw new IOException("UVCS lookup temporarily unavailable.");
+        return Task.FromResult(VerifiedMerge(source, revision, target, id));
+    }
+
+    private long? VerifiedMerge(string source, long revision, string target, string id) =>
+        Publications.Where(p => p.Value.Source == source && p.Value.Revision == revision && p.Value.Target == target &&
+            (p.Key == id || p.Value.Result == Heads[target])).Select(p => (long?)p.Value.Result).FirstOrDefault();
 }
 
 sealed class ActionFake : IPipelineActions

@@ -1,28 +1,20 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using PlaytestOps.Web.Streaming;
 
 namespace PlaytestOps.Web.Pipelines;
 
-// Unity imports and build processors may persist project settings. Only the
-// scheduler-verified input tree is copied; Unity never opens that workspace.
-internal sealed class PipelineBuildWorkspace : IDisposable
+// Imports, tests and build processors may write to the open project.
+internal sealed class PipelineUnityWorkspace : IDisposable
 {
-    private static readonly HashSet<string> GeneratedRootDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Library", "Temp", "Obj", "Logs", "UserSettings", "Build", "Builds", "MemoryCaptures", "Recordings", ".vs", ".idea"
-    };
-    private static readonly HashSet<string> SourceControlMetadata = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".plastic", ".git", ".svn", ".hg"
-    };
-
-    private PipelineBuildWorkspace(string path) => ProjectPath = path;
+    private PipelineUnityWorkspace(string path) => ProjectPath = path;
 
     public string ProjectPath { get; }
 
-    public static async Task<PipelineBuildWorkspace> CreateAsync(string workspace, CancellationToken ct)
+    public static async Task<PipelineUnityWorkspace> CreateAsync(PipelineActionContext context, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        string workspace = context.Binding.Workspace;
         StreamingArtifactValidator.CheckOrdinaryPath(workspace);
         // Unity importers and plug-ins can still apply the Win32 path limit.
         // Keep the project outside the workspace hierarchy to leave room for PackageCache.
@@ -30,10 +22,14 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         StreamingArtifactValidator.CheckOrdinaryPath(temp);
         if (ContainsPath(workspace, temp))
             throw new InvalidOperationException("The Windows temp directory must be outside the pinned Unity workspace.");
-        var owned = new PipelineBuildWorkspace(Directory.CreateTempSubdirectory("po-").FullName);
+        var owned = new PipelineUnityWorkspace(Directory.CreateTempSubdirectory("po-").FullName);
         try
         {
-            await CopyTreeAsync(new DirectoryInfo(workspace), owned.ProjectPath, projectRoot: true, ct);
+            foreach (var entry in context.Inputs)
+            {
+                ct.ThrowIfCancellationRequested();
+                await CopyInputAsync(workspace, owned.ProjectPath, entry, ct);
+            }
             await ValidateLocalPackagesAsync(owned.ProjectPath, ct);
             return owned;
         }
@@ -44,16 +40,38 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         }
     }
 
-    private static async Task CopyTreeAsync(DirectoryInfo source, string destination, bool projectRoot, CancellationToken ct, bool buildOutput = false)
+    private static async Task CopyInputAsync(string workspace, string destination, PipelineInput entry, CancellationToken ct)
+    {
+        var source = Path.GetFullPath(entry.RelativePath, workspace);
+        var target = Path.GetFullPath(entry.RelativePath, destination);
+        if (!ContainsPath(workspace, source) || !ContainsPath(destination, target))
+            throw new InvalidDataException($"Pinned input falls outside the Unity project: {entry.RelativePath}.");
+        StreamingArtifactValidator.CheckOrdinaryPath(source);
+        if (entry.ContentHash is null)
+        {
+            if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
+            Directory.CreateDirectory(target);
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var output = new FileStream(target, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+            128 * 1024, FileOptions.Asynchronous);
+        await input.CopyToAsync(output, ct);
+        // Check the actual copy in case an external tool edited the source after PrepareAsync.
+        output.Position = 0;
+        var hash = await CryptographicOperations.HashDataAsync(entry.HashAlgorithm, output, ct);
+        if (Convert.ToBase64String(hash) != entry.ContentHash)
+            throw new InvalidDataException($"Copied input differs from the pinned UVCS revision: {entry.RelativePath}.");
+    }
+
+    private static async Task CopyBuildOutputAsync(DirectoryInfo source, string destination, CancellationToken ct)
     {
         foreach (var entry in source.EnumerateFileSystemInfos())
         {
             ct.ThrowIfCancellationRequested();
-            if (!buildOutput && (SourceControlMetadata.Contains(entry.Name) ||
-                (projectRoot && (GeneratedRootDirectories.Contains(entry.Name) ||
-                    entry.Extension.ToLowerInvariant() is ".csproj" or ".sln" or ".slnx" or ".user" or ".tmp"))))
-                continue;
-
             if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException($"The Unity build tree includes a linked path: {entry.Name}.");
 
@@ -61,7 +79,7 @@ internal sealed class PipelineBuildWorkspace : IDisposable
             if (entry is DirectoryInfo directory)
             {
                 Directory.CreateDirectory(target);
-                await CopyTreeAsync(directory, target, projectRoot: false, ct, buildOutput);
+                await CopyBuildOutputAsync(directory, target, ct);
                 continue;
             }
 
@@ -123,9 +141,9 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         // destination volume before making the registered output path visible.
         var stagingPath = Path.Combine(parent, ".p-" + Guid.NewGuid().ToString("N")[..12]);
         if (Path.Exists(stagingPath)) throw new IOException("The build publication folder already exists.");
-        using var staging = new PipelineBuildWorkspace(Directory.CreateDirectory(stagingPath).FullName);
+        using var staging = new PipelineUnityWorkspace(Directory.CreateDirectory(stagingPath).FullName);
         var candidate = Directory.CreateDirectory(Path.Combine(staging.ProjectPath, "output")).FullName;
-        await CopyTreeAsync(new DirectoryInfo(buildOutput), candidate, projectRoot: false, ct, buildOutput: true);
+        await CopyBuildOutputAsync(new DirectoryInfo(buildOutput), candidate, ct);
         ct.ThrowIfCancellationRequested();
         Directory.Move(candidate, destination);
     }

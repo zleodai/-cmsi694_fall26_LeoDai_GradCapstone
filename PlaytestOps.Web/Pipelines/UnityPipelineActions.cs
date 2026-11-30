@@ -20,7 +20,6 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
     SoakCoordinator soaks, LoadCoordinator loads, IServer server) : IPipelineActions
 {
     private static readonly TimeSpan UnityTimeout = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
     public async Task<PipelineActionResult> ExecuteAsync(PipelineStep step, PipelineActionContext context, CancellationToken ct)
     {
@@ -37,10 +36,10 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         };
     }
 
-    private static async Task<PipelineActionResult> RunTestsAsync(PipelineStep step, PipelineActionContext context, CancellationToken ct)
+    internal static async Task<PipelineActionResult> RunTestsAsync(PipelineStep step, PipelineActionContext context, CancellationToken ct)
     {
         var filter = step.Filter;
-        if (string.IsNullOrWhiteSpace(filter) || filter.StartsWith('-') || filter.Contains('"') || filter.Any(char.IsControl))
+        if (!PipelineSettings.ValidTestFilter(filter))
             return new(false, $"{step.Kind} requires a valid Unity Test Framework filter.");
 
         var xmlPath = Path.Combine(context.EvidenceDirectory, "test-results.xml");
@@ -50,7 +49,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
             return new(false, "This step already has test evidence. A new run is required.");
 
         // Unity Test Framework exits on completion. -quit could terminate Play Mode early.
-        var exitCode = await RunUnityAsync(context.Binding, logPath,
+        using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
+        var exitCode = await RunUnityAsync(context.Binding with { Workspace = isolated.ProjectPath }, logPath,
             ["-runTests", "-testPlatform", step.Kind.ToLowerInvariant(), "-testFilter", filter, "-testResults", xmlPath], ct);
         if (!File.Exists(xmlPath))
             return new(false, $"{step.Kind} exited with code {exitCode} without producing NUnit results. See the Unity log.");
@@ -104,16 +104,16 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         var existing = await db.UnityBuilds.AsNoTracking().SingleOrDefaultAsync(build => build.Id == buildId, ct);
         if (existing is not null)
         {
-            if (existing.State != "Succeeded" || existing.ProjectId != context.Binding.ProjectId ||
-                existing.OutputPath != output || !File.Exists(existing.ExecutablePath) ||
-                !await MatchesSourceAsync(existing, revision, ct))
-                return new(false, "The saved pipeline build does not match this step and source revision.", ReportUrl: reportUrl);
-            return new(true, $"Windows64 build for changeset {context.Revision} was already registered.", buildId, reportUrl);
+            var verified = await builds.RegisterPipelineBuildAsync(context.Binding.ProjectId, context.Binding.Workspace,
+                buildId, revision, existing.RequestedAt, ct);
+            return verified.Error is null
+                ? new(true, $"Reverified the registered Windows64 build for changeset {context.Revision}.", buildId, reportUrl)
+                : new(false, verified.Error, ReportUrl: reportUrl);
         }
 
         if (Directory.Exists(output) || File.Exists(output) || File.Exists(logPath))
             return new(false, "This step already has build output or evidence. A new run is required.");
-        using var isolated = await PipelineBuildWorkspace.CreateAsync(context.Binding.Workspace, ct);
+        using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
         var isolatedOutput = Path.Combine(isolated.ProjectPath, "Builds", "PlaytestOps", buildId);
         var isolatedManifest = Path.Combine(isolatedOutput, "build-manifest.json");
         var requestedAt = DateTime.UtcNow;
@@ -149,41 +149,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (start.Error is not null || start.RunId is not { } id)
             return new(false, start.Error ?? "Load could not start.");
 
-        var reportUrl = $"/Loads?id={id}";
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        try
-        {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromMinutes(5 + targets.Length * 4));
-            while (true)
-            {
-                var run = await db.LoadRuns.AsNoTracking().SingleAsync(row => row.Id == id, deadline.Token);
-                if (run.State == "Finished")
-                {
-                    if (run.Verdict != "Passed" || run.CleanupOutcome != "Released")
-                        return new(false, $"Load verdict {run.Verdict}. Cleanup {run.CleanupOutcome}. {run.StopReason}", ReportUrl: reportUrl);
-                    var report = JsonSerializer.Deserialize<LoadReport>(run.ReportJson);
-                    var complete = report is not null && report.Stages.Select(stage => stage.Target).SequenceEqual(targets) &&
-                        report.Stages.All(stage => stage.Verdict == "Passed" && stage.Errors == 0);
-                    if (!complete || await LoadReportedErrorsAsync(db, id, deadline.Token))
-                        return new(false, "Load did not confirm every stage passed with zero game errors.", ReportUrl: reportUrl);
-
-                    return new(true, $"Load passed at {string.Join(" and ", targets)} players with zero game errors and confirmed cleanup.", ReportUrl: reportUrl);
-                }
-                if (run.State == "CleaningUp" && run.CleanupOutcome == "Pending")
-                    return new(false, "Load player cleanup remains unconfirmed.", ReportUrl: reportUrl);
-                await Task.Delay(PollInterval, deadline.Token);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            await loads.CancelAsync(id, CancellationToken.None);
-            await WaitForCleanupAsync(async token => await db.LoadRuns.AsNoTracking().AnyAsync(
-                row => row.Id == id && (row.State == "Finished" || row.CleanupOutcome == "Pending"), token));
-            ct.ThrowIfCancellationRequested();
-            return new(false, "Load did not finish before its pipeline deadline.", ReportUrl: reportUrl);
-        }
+        return await PipelineMultiplayerObservation.LoadAsync(scopes, id, targets,
+            (runId, token) => loads.CancelAsync(runId, token, waitForCleanup: true), ct);
     }
 
     private async Task<PipelineActionResult> RunSoakAsync(PipelineStep step, PipelineActionContext context, CancellationToken ct)
@@ -203,42 +170,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
             return new(false, start.Error ?? "Soak could not start.",
                 ReportUrl: start.RunId is { } rejectedId && start.Status != 409 ? $"/Soaks?id={rejectedId}" : null);
 
-        var reportUrl = $"/Soaks?id={id}";
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        try
-        {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromMinutes(step.Minutes + 5));
-            while (true)
-            {
-                var run = await db.SoakRuns.AsNoTracking().SingleAsync(row => row.Id == id, deadline.Token);
-                if (run.State == "Finished")
-                {
-                    if (run.Verdict != "Passed" || run.CleanupOutcome != "Released")
-                        return new(false, $"Soak verdict {run.Verdict}. Cleanup {run.CleanupOutcome}. {run.StopReason}", ReportUrl: reportUrl);
-                    var report = JsonSerializer.Deserialize<SoakRunReport>(run.ReportJson);
-                    var loggedErrors = await db.SoakPlayerLogs.AnyAsync(log => log.RunId == id &&
-                        (log.Level == "Error" || log.Level == "Assert" || log.Level == "Exception"), deadline.Token);
-                    if (run.ElapsedSeconds < step.Minutes * 60 || report?.Players.Count != request.PlayerCount ||
-                        report.Players.Any(player => player.Errors != 0) || loggedErrors)
-                        return new(false, "Soak did not confirm the requested duration with zero game errors.", ReportUrl: reportUrl);
-
-                    return new(true, $"Soak passed at {playerCount} players for {step.Minutes} minutes with zero game errors and confirmed cleanup.", ReportUrl: reportUrl);
-                }
-                if (run.State == "CleaningUp" && run.CleanupOutcome == "Pending")
-                    return new(false, "Soak player cleanup remains unconfirmed.", ReportUrl: reportUrl);
-                await Task.Delay(PollInterval, deadline.Token);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            await soaks.CancelAsync(id, CancellationToken.None);
-            await WaitForCleanupAsync(async token => await db.SoakRuns.AsNoTracking().AnyAsync(
-                row => row.Id == id && (row.State == "Finished" || row.CleanupOutcome == "Pending"), token));
-            ct.ThrowIfCancellationRequested();
-            return new(false, "Soak did not finish before its pipeline deadline.", ReportUrl: reportUrl);
-        }
+        return await PipelineMultiplayerObservation.SoakAsync(scopes, id, step.Minutes, playerCount,
+            (runId, token) => soaks.CancelAsync(runId, token, waitForCleanup: true), ct);
     }
 
     private async Task<bool> OwnsBuildAsync(PipelineActionContext context, string buildId, CancellationToken ct)
@@ -267,30 +200,6 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         {
             return false;
         }
-    }
-
-    private static async Task<bool> LoadReportedErrorsAsync(ApplicationDbContext db, string id, CancellationToken ct)
-    {
-        await foreach (var json in db.LoadSamples.AsNoTracking().Where(sample => sample.RunId == id)
-            .Select(sample => sample.ObservationsJson).AsAsyncEnumerable().WithCancellation(ct))
-        {
-            var observation = JsonSerializer.Deserialize<LoadObservation>(json);
-            if (observation is null || observation.Players.Any(player => player.Errors > 0 ||
-                player.Logs.Any(log => log.Level.Equals("error", StringComparison.OrdinalIgnoreCase) ||
-                    log.Level.Equals("assert", StringComparison.OrdinalIgnoreCase) ||
-                    log.Level.Equals("exception", StringComparison.OrdinalIgnoreCase)))) return true;
-        }
-        return false;
-    }
-
-    private static async Task WaitForCleanupAsync(Func<CancellationToken, Task<bool>> settled)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-        try
-        {
-            while (!await settled(timeout.Token)) await Task.Delay(PollInterval, timeout.Token);
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
     }
 
     private string GetLocalOrigin()

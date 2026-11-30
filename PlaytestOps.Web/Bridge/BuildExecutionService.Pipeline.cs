@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PlaytestOps.Web.Data;
@@ -9,7 +8,7 @@ namespace PlaytestOps.Web.Bridge;
 public sealed partial class BuildExecutionService
 {
     // Batch builds have no paired session. Register only completed builds whose
-    // Editor manifest matches this invocation and the exact player on disk.
+    // Editor manifest matches this invocation and the published files on disk.
     internal async Task<BuildRequestResult> RegisterPipelineBuildAsync(string projectId, string workspace,
         string buildId, string sourceRevision, DateTime requestedAt, CancellationToken ct)
     {
@@ -47,13 +46,24 @@ public sealed partial class BuildExecutionService
                 started < requestedAt || finished < started || finished > DateTime.UtcNow)
                 return new(null, "The Unity build manifest does not match the current successful Windows64 invocation.");
 
-            var artifact = root.GetProperty("artifacts").EnumerateArray()
-                .Single(item => item.GetProperty("path").GetString() == "Player.exe");
             await using var player = File.OpenRead(executable);
-            if (player.Length == 0 || artifact.GetProperty("bytes").GetInt64() != player.Length ||
-                !string.Equals(artifact.GetProperty("sha256").GetString(),
-                    Convert.ToHexString(await SHA256.HashDataAsync(player, ct)), StringComparison.OrdinalIgnoreCase))
-                return new(null, "Player.exe failed verification against the Unity build manifest.");
+            if (player.Length == 0) return new(null, "Player.exe is empty.");
+            bool hasPlayer = false;
+            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (relative == "Player.exe")
+                {
+                    await BuildManifestArtifacts.VerifyContentsAsync(player, entry, requireHash: true, ct);
+                    hasPlayer = true;
+                    continue;
+                }
+                var path = Path.Combine(output, relative);
+                Streaming.StreamingArtifactValidator.CheckOrdinaryPath(path);
+                await using var file = File.OpenRead(path);
+                await BuildManifestArtifacts.VerifyContentsAsync(file, entry, requireHash: false, ct);
+            }
+            if (!hasPlayer) return new(null, "The manifest does not approve Player.exe.");
 
             await registry.CatalogGate.WaitAsync(ct);
             try
@@ -63,7 +73,8 @@ public sealed partial class BuildExecutionService
                 var existing = await db.UnityBuilds.AsNoTracking().SingleOrDefaultAsync(build => build.Id == buildId, ct);
                 if (existing is not null)
                     return existing.State == "Succeeded" && existing.ProjectId == projectId && existing.Revision == revision &&
-                        existing.OutputPath == output && existing.SessionId == ""
+                        existing.OutputPath == output && existing.ExecutablePath == executable &&
+                        existing.ManifestPath == manifestPath && existing.SessionId == ""
                         ? new(buildId, null) : new(null, "The build ID already belongs to another invocation.");
 
                 var projectName = await db.UnityProjects.Where(project => project.Id == projectId)
@@ -77,7 +88,7 @@ public sealed partial class BuildExecutionService
                     Revision = revision!,
                     State = "Succeeded",
                     Phase = "Completed",
-                    Message = "Pipeline batch build completed. Verified Player.exe against the Unity artifact manifest.",
+                    Message = "Pipeline batch build completed. Verified all listed artifact sizes and SHA-256 hashes.",
                     RequestedAt = requestedAt,
                     FinishedAt = finished,
                     LastUpdateAt = DateTime.UtcNow,
@@ -96,7 +107,11 @@ public sealed partial class BuildExecutionService
             }
             finally { registry.CatalogGate.Release(); }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+        catch (InvalidDataException ex)
+        {
+            return new(null, ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
             JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
         {
             return new(null, "The pipeline build manifest or player could not be verified. See the Unity build evidence.");

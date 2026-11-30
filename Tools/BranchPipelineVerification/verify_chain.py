@@ -25,6 +25,17 @@ def passed_steps(run, kinds):
     return steps
 
 
+def verify_run_bindings(repository, bindings, runs):
+    for run in runs:
+        binding_id = run.get("bindingId")
+        matches = [binding for binding in bindings if binding["id"] == binding_id]
+        require(len(matches) == 1, f"Run {run['id']} has no unique configured binding: {binding_id}")
+        binding = matches[0]
+        require(binding["repository"] == repository, f"Run {run['id']} belongs to another repository")
+        require(run.get("bindingIdentity") and run["bindingIdentity"] == binding.get("identity"),
+                f"Run {run['id']} has a changed or unverifiable binding; use the matching dashboard and configuration")
+
+
 def local_origin(value):
     parsed = urlsplit(value)
     require(parsed.scheme in ("http", "https") and parsed.hostname in ("localhost", "127.0.0.1", "::1"),
@@ -124,6 +135,7 @@ def verify(args):
         require(re.fullmatch(r"[a-fA-F0-9]{32}", value), "Invalid pipeline run ID")
     main = read("/api/pipelines/runs/" + args.main_run)
     staging = read("/api/pipelines/runs/" + args.staging_run)
+    verify_run_bindings(args.repository, read("/api/pipelines")["bindings"], (main, staging))
     edit, play, to_staging = passed_steps(main, ["EditMode", "PlayMode", "Promote"])
     build, load_step, soak_step, to_prod = passed_steps(staging, ["Build", "Load", "Soak", "Promote"])
     require(main["branch"] == args.main_branch and staging["branch"] == args.staging_branch,
