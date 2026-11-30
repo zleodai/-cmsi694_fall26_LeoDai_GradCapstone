@@ -26,8 +26,10 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         StreamingArtifactValidator.CheckOrdinaryPath(workspace);
         // Unity importers and plug-ins can still apply the Win32 path limit.
         // Keep the project outside the workspace hierarchy to leave room for PackageCache.
-        var temp = Path.GetTempPath();
-        StreamingArtifactValidator.CheckOrdinaryPath(Path.TrimEndingDirectorySeparator(temp));
+        var temp = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        StreamingArtifactValidator.CheckOrdinaryPath(temp);
+        if (ContainsPath(workspace, temp))
+            throw new InvalidOperationException("The Windows temp directory must be outside the pinned Unity workspace.");
         var owned = new PipelineBuildWorkspace(Directory.CreateTempSubdirectory("po-").FullName);
         try
         {
@@ -92,13 +94,18 @@ internal sealed class PipelineBuildWorkspace : IDisposable
                     throw new InvalidDataException($"Local Unity package '{package.Name}' must use a relative path inside the pinned project.");
 
                 var target = Path.GetFullPath(local, packages);
-                var relative = Path.GetRelativePath(project, target);
-                if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-                    Path.IsPathRooted(relative) || !Path.Exists(target))
+                if (!ContainsPath(project, target) || !Path.Exists(target))
                     throw new InvalidDataException($"Local Unity package '{package.Name}' is missing from the pinned project or points outside it.");
                 StreamingArtifactValidator.CheckOrdinaryPath(target);
             }
         }
+    }
+
+    private static bool ContainsPath(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
     public async Task PublishAsync(string buildOutput, string destination, CancellationToken ct)
