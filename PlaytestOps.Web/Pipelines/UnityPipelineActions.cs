@@ -130,7 +130,7 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (exitCode != 0 || !File.Exists(isolatedManifest))
             return new(false, $"Unity exited with code {exitCode} without a confirmed Windows64 player. See the build log.");
 
-        isolated.Publish(isolatedOutput, output, ct);
+        await isolated.PublishAsync(isolatedOutput, output, ct);
         var registered = await builds.RegisterPipelineBuildAsync(context.Binding.ProjectId, context.Binding.Workspace,
             buildId, revision, requestedAt, ct);
         return registered.Error is not null

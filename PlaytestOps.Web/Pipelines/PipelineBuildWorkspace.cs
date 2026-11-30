@@ -24,18 +24,15 @@ internal sealed class PipelineBuildWorkspace : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         StreamingArtifactValidator.CheckOrdinaryPath(workspace);
-        var builds = Path.Combine(workspace, "Builds");
-        Directory.CreateDirectory(builds);
-        StreamingArtifactValidator.CheckOrdinaryPath(builds);
-        // Same volume as the final build, so publication is a directory rename.
-        var scratch = Path.Combine(builds, ".p-" + Guid.NewGuid().ToString("N")[..12]);
-        if (Path.Exists(scratch)) throw new IOException("The isolated Unity build folder already exists.");
-        Directory.CreateDirectory(scratch);
-        var owned = new PipelineBuildWorkspace(scratch);
+        // Unity importers and plug-ins can still apply the Win32 path limit.
+        // Keep the project outside the workspace hierarchy to leave room for PackageCache.
+        var temp = Path.GetTempPath();
+        StreamingArtifactValidator.CheckOrdinaryPath(Path.TrimEndingDirectorySeparator(temp));
+        var owned = new PipelineBuildWorkspace(Directory.CreateTempSubdirectory("po-").FullName);
         try
         {
-            await CopyInputsAsync(new DirectoryInfo(workspace), scratch, projectRoot: true, ct);
-            await ValidateLocalPackagesAsync(scratch, ct);
+            await CopyTreeAsync(new DirectoryInfo(workspace), owned.ProjectPath, projectRoot: true, ct);
+            await ValidateLocalPackagesAsync(owned.ProjectPath, ct);
             return owned;
         }
         catch
@@ -45,24 +42,24 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         }
     }
 
-    private static async Task CopyInputsAsync(DirectoryInfo source, string destination, bool projectRoot, CancellationToken ct)
+    private static async Task CopyTreeAsync(DirectoryInfo source, string destination, bool projectRoot, CancellationToken ct, bool buildOutput = false)
     {
         foreach (var entry in source.EnumerateFileSystemInfos())
         {
             ct.ThrowIfCancellationRequested();
-            if (SourceControlMetadata.Contains(entry.Name) ||
+            if (!buildOutput && (SourceControlMetadata.Contains(entry.Name) ||
                 (projectRoot && (GeneratedRootDirectories.Contains(entry.Name) ||
-                    entry.Extension.ToLowerInvariant() is ".csproj" or ".sln" or ".slnx" or ".user" or ".tmp")))
+                    entry.Extension.ToLowerInvariant() is ".csproj" or ".sln" or ".slnx" or ".user" or ".tmp"))))
                 continue;
 
             if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException($"A Unity build input is a linked path: {entry.Name}.");
+                throw new InvalidDataException($"The Unity build tree includes a linked path: {entry.Name}.");
 
             var target = Path.Combine(destination, entry.Name);
             if (entry is DirectoryInfo directory)
             {
                 Directory.CreateDirectory(target);
-                await CopyInputsAsync(directory, target, projectRoot: false, ct);
+                await CopyTreeAsync(directory, target, projectRoot: false, ct, buildOutput);
                 continue;
             }
 
@@ -104,27 +101,26 @@ internal sealed class PipelineBuildWorkspace : IDisposable
         }
     }
 
-    public void Publish(string buildOutput, string destination, CancellationToken ct)
+    public async Task PublishAsync(string buildOutput, string destination, CancellationToken ct)
     {
         StreamingArtifactValidator.CheckOrdinaryPath(buildOutput);
-        ValidateOutputTree(new DirectoryInfo(buildOutput), ct);
         var parent = Directory.GetParent(destination)!.FullName;
-        StreamingArtifactValidator.CheckOrdinaryPath(Directory.GetParent(parent)!.FullName);
+        var builds = Directory.GetParent(parent)!.FullName;
+        StreamingArtifactValidator.CheckOrdinaryPath(Directory.GetParent(builds)!.FullName);
+        Directory.CreateDirectory(builds);
+        StreamingArtifactValidator.CheckOrdinaryPath(builds);
         Directory.CreateDirectory(parent);
         StreamingArtifactValidator.CheckOrdinaryPath(parent);
-        ct.ThrowIfCancellationRequested();
-        Directory.Move(buildOutput, destination);
-    }
 
-    private static void ValidateOutputTree(DirectoryInfo directory, CancellationToken ct)
-    {
-        foreach (var entry in directory.EnumerateFileSystemInfos())
-        {
-            ct.ThrowIfCancellationRequested();
-            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException("The isolated build produced linked output.");
-            if (entry is DirectoryInfo child) ValidateOutputTree(child, ct);
-        }
+        // OS temp may be on another drive. Stage a complete copy on the
+        // destination volume before making the registered output path visible.
+        var stagingPath = Path.Combine(parent, ".p-" + Guid.NewGuid().ToString("N")[..12]);
+        if (Path.Exists(stagingPath)) throw new IOException("The build publication folder already exists.");
+        using var staging = new PipelineBuildWorkspace(Directory.CreateDirectory(stagingPath).FullName);
+        var candidate = Directory.CreateDirectory(Path.Combine(staging.ProjectPath, "output")).FullName;
+        await CopyTreeAsync(new DirectoryInfo(buildOutput), candidate, projectRoot: false, ct, buildOutput: true);
+        ct.ThrowIfCancellationRequested();
+        Directory.Move(candidate, destination);
     }
 
     public void Dispose()
