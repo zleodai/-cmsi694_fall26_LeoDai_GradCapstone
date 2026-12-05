@@ -1,8 +1,73 @@
-PlaytestOps Repo
+# PlaytestOps
 
 Author: Leo Dai
 Class: CMSI 694
 Semester: Fall 2026
+
+## Install on a Windows x64 PC
+
+PlaytestOps runs a local web dashboard. You can open it on a fresh machine before installing Unity, Steam or Sandboxie. Add Unity when you want to run project tests or build a player. Only **Steam multiplayer** uses Sandboxie.
+
+### Run the packaged dashboard
+
+1. Extract the entire Windows x64 ZIP into a permanent folder your Windows account can write to. Keep the executable, its DLLs, `wwwroot`, `docs` and `UnityPackages` together. The self-contained package includes the .NET runtime.
+2. Open PowerShell **in the extracted folder** and run:
+
+   ```powershell
+   .\PlaytestOps.Web.exe --environment Development --urls http://localhost:5286
+   ```
+
+3. Open [Editors](http://localhost:5286/Editors). An empty editor list is expected until you pair a project. This local launch creates and migrates `App_Data\playtestops.db` in the extracted folder on first use. Keep that folder when upgrading to retain your run history. For a port conflict, replace `5286` in both the command and the browser URL.
+4. Stop active playtests in the dashboard, then press **Ctrl+C** in the PowerShell window to shut down. Restart from the same folder to use the same database.
+
+### Run from source
+
+Get the [repository source](https://github.com/zleodai/-cmsi694_fall26_LeoDai_GradCapstone) on the machine and install the Windows x64 **.NET 10 SDK**. The first build restores packages from NuGet. From the repository root, in PowerShell 7, run:
+
+```powershell
+.\Start-PlaytestOps.ps1
+```
+
+Open the `Url` printed by the launcher (default [localhost:5286](http://localhost:5286)). It starts a background process and prints its `ProcessId`, database and log paths. To stop it after ending active runs, use `Stop-Process -Id <ProcessId>` with the printed number. Use `-Port 5287` to choose another port, or `-NoBuild` to reuse a previous build. Source launches store the database and logs under `PlaytestOps.Web\App_Data`. [Download .NET 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Install PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+
+### Connect a Unity project
+
+1. Open the project in Unity **6000.6 or later** on the dashboard PC. In **Window → Package Management → Package Manager**, choose **+ → Install package from disk** and select `UnityPackages/com.playtestops.editor/package.json` from this distribution. Keep the package folder in place. Unity resolves its Test Framework dependency.
+2. On the dashboard’s **Editors** page, generate a pairing code. In Unity, open **Tools → PlaytestOps → Open PlaytestOps**, enter the dashboard origin (for example `http://localhost:5286`) and the code, then connect. The plug-in initially suggests port `5282`; enter the port your dashboard is actually using.
+3. Choose **Discover / refresh tests** in Unity, refresh the dashboard and run a project test. For Windows player builds, install the matching Windows build support for your scripting backend in Unity Hub, select the Windows profile and save its scenes. [Editor package setup](UnityPackages/com.playtestops.editor/README.md)
+
+| To use | Additional setup on the machine |
+| --- | --- |
+| Build streaming and input | Install `UnityPackages/com.playtestops.runtime/package.json` from the **same distribution**. Enable the Unity Input System (New or Both), then build a fresh Windows x64 player through **Builds**. Select the successful build under **Streaming**. [Runtime setup](UnityPackages/com.playtestops.runtime/README.md) |
+| KCP multiplayer, latency, soak or load | Use a game with the matching Mirror/KCP integration. The PlaytestOps Test arena has opt-in **KCP Arena Soak** and **KCP Arena Load** samples in the runtime package. Import the sample for the test, then rebuild. These modes run local players directly. [KCP latency](docs/latency-inducer.md) · [Load testing](docs/load-testing.md) |
+| Unity Version Control | Install and sign in to the UVCS desktop client on the Windows Editor host, then open a UVCS workspace. The Editor looks for `PlasticSCM5\client\cm.exe` under the standard Program Files locations. [Editor integration](UnityPackages/com.playtestops.editor/README.md) |
+
+### Optional installation for Steam multiplayer
+
+1. Install the [Steam desktop client](https://store.steampowered.com/about/) and [Sandboxie Plus or Classic](https://sandboxie-plus.com/downloads/) on the Windows x64 dashboard host. Use the normal Steam session for the host. In Sandboxie, create one persistent box per additional player, run Steam inside each box and sign in manually with a **different account** in each session. Leave Steam running in each. Any configured box name works.
+2. The dashboard finds Steam under the standard 32-bit Program Files folder and checks both `Sandboxie\Start.exe` and `Sandboxie-Plus\Start.exe` under Program Files. If your installations live elsewhere, set these variables in the PowerShell window **before starting the dashboard**. Replace both example paths with the real executable locations. Sandboxie needs its installed `SbieDll.dll` beside `Start.exe`.
+
+   ```powershell
+   $env:SteamSessions__SandboxieStartPath = 'D:\Apps\Sandboxie-Plus\Start.exe'
+   $env:SteamSessions__SteamExecutablePath = 'D:\Games\Steam\steam.exe'
+   ```
+
+3. Build a supported Steam player through **Builds**. The separate **PlaytestOps Test** Unity project supplies the `steamMultiplayer` profile, Mirror/FizzySteamworks integration and a build step that writes `steam_appid.txt` with development App ID `480`. The dashboard checks the build’s Steam capability and artifacts. The playable game is a separate project from this distribution. [Steam example configuration](docs/steam-example-project.md)
+4. On **Streaming**, select the successful Steam build, choose 2–4 total players, select **Steam multiplayer** and check one available box per client. If **Start streams** stays disabled, check the host and boxed Steam sessions, executable paths and number of selected boxes. The dashboard detects running Steam processes. Each account must also be signed in for the players to join. [Steam streaming setup and live validation](docs/steam-streaming.md)
+
+### Build a distributable ZIP
+
+On the packaging machine, start in a **clean source checkout** with the .NET 10 SDK. The following publishes the dashboard and copies the matching Unity packages and documentation into a fresh staging folder. Run the installed app from a separate extracted copy so the ZIP stays free of local history and settings.
+
+```powershell
+$packageDir = Join-Path $env:TEMP ('PlaytestOps-win-x64-' + [guid]::NewGuid().ToString('N'))
+dotnet publish .\PlaytestOps.Web\PlaytestOps.Web.csproj -c Release -r win-x64 --self-contained true -o $packageDir
+if ($LASTEXITCODE -ne 0) { throw 'Dashboard publish failed.' }
+Copy-Item -LiteralPath .\UnityPackages, .\docs -Destination $packageDir -Recurse
+Copy-Item -LiteralPath .\README.md -Destination $packageDir
+Compress-Archive -Path "$packageDir\*" -DestinationPath "$packageDir.zip"
+Write-Output "$packageDir.zip"
+```
 
 ## Connected Unity dashboard
 
@@ -46,4 +111,4 @@ Open **Soak tests → Compare saved runs**. Select a baseline, click **Use basel
 
 The page shows both build IDs and compares matching players over the shorter recorded duration. Each metric shows its unit, sample count and coverage. The change is candidate minus baseline. Relative change uses the magnitude of the baseline and is unavailable for a zero baseline. Missing counters and insufficient coverage are labeled in the table. Use either timeline link beside a player to investigate the original samples and logs.
 
-Check **Run setup** for changes such as player count, seed, graphics, sampling interval or machine. The build configuration hash identifies Unity build settings. Runs recorded before machine capture was added display **Not recorded**. Staged load runs are outside this release.
+Check **Run setup** for changes such as player count, seed, graphics, sampling interval or machine. The build configuration hash identifies Unity build settings. Runs recorded before machine capture was added display **Not recorded**. For staged multiplayer capacity measurements, see [load testing](docs/load-testing.md).
