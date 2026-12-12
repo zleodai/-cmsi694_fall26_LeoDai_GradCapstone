@@ -42,19 +42,12 @@
                     <label for="streaming-profile">Play mode</label>
                     <select id="streaming-profile" class="form-select"></select>
                 </div>
-                <div class="streaming-field">
-                    <label for="streaming-width">Capture width</label>
-                    <input id="streaming-width" class="form-control" type="number" min="320" max="1920" step="2" value="1280" inputmode="numeric" />
-                </div>
-                <div class="streaming-field">
-                    <label for="streaming-height">Capture height</label>
-                    <input id="streaming-height" class="form-control" type="number" min="180" max="1080" step="2" value="720" inputmode="numeric" />
-                </div>
                 <div class="streaming-field streaming-start-field">
                     <span class="streaming-field-label">Build session</span>
-                    <button id="streaming-start" class="btn btn-primary" type="button" disabled>Start streams</button>
+                    <button id="streaming-start" class="btn btn-primary" type="button" aria-describedby="streaming-start-reason" disabled>Start streams</button>
                 </div>
             </div>
+            <p class="streaming-field-note"><span id="streaming-start-reason" role="status">Loading successful builds…</span> <a id="streaming-open-builds" asp-page="/Builds" hidden>Open Builds</a></p>
             <p id="streaming-build-note" class="streaming-field-note" aria-live="polite"></p>
             <fieldset id="streaming-steam-sandboxes" class="streaming-steam-sandboxes" hidden>
                 <legend>Sandbox clients</legend>
@@ -62,11 +55,23 @@
                 <div id="streaming-steam-sandbox-options" class="streaming-steam-sandbox-options" role="group" aria-label="Available Sandboxie boxes"></div>
                 <p id="streaming-steam-sandbox-note" class="streaming-field-note" role="status"></p>
             </fieldset>
-            <label class="streaming-diagnostics-toggle" for="streaming-diagnostics">
-                <input id="streaming-diagnostics" type="checkbox" aria-describedby="streaming-diagnostics-help" />
-                <span>Show the input-to-video marker in each player</span>
-            </label>
-            <p id="streaming-diagnostics-help" class="streaming-footnote">Enable before starting to measure input-to-video latency. Video fits each panel while retaining its native capture resolution.</p>
+            <details class="streaming-capture"><summary>Advanced capture settings</summary>
+                <div class="streaming-form-grid">
+                    <div class="streaming-field">
+                        <label for="streaming-width">Capture width</label>
+                        <input id="streaming-width" class="form-control" type="number" min="320" max="1920" step="2" value="1280" inputmode="numeric" />
+                    </div>
+                    <div class="streaming-field">
+                        <label for="streaming-height">Capture height</label>
+                        <input id="streaming-height" class="form-control" type="number" min="180" max="1080" step="2" value="720" inputmode="numeric" />
+                    </div>
+                </div>
+                <label class="streaming-diagnostics-toggle" for="streaming-diagnostics">
+                    <input id="streaming-diagnostics" type="checkbox" aria-describedby="streaming-diagnostics-help" />
+                    <span>Show the input-to-video marker in each player</span>
+                </label>
+                <p id="streaming-diagnostics-help" class="streaming-footnote">Enable before starting to measure input-to-video latency. Video fits each panel while retaining its native capture resolution.</p>
+            </details>
         </div>
     </details>
 

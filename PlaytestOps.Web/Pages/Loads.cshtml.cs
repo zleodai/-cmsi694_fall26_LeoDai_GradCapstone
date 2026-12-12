@@ -21,6 +21,7 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
     public IReadOnlyList<LoadHistoryEntry> History { get; private set; } = [];
     public LoadDetails? Details { get; private set; }
     public string? Error { get; private set; }
+    public bool RequestedBuildUnavailable => CanOperate && !string.IsNullOrEmpty(BuildId) && Builds.All(build => build.Id != BuildId);
     public string? ConflictId { get; private set; }
 
     [BindProperty] public string RequestKey { get; set; } = Guid.NewGuid().ToString("N");
@@ -39,9 +40,13 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
     [BindProperty] public int MinimumInputs { get; set; } = DefaultThresholds.MinimumInputs;
     [BindProperty] public int MinimumShots { get; set; } = DefaultThresholds.MinimumShots;
 
-    public async Task<IActionResult> OnGetAsync(string? id, CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(string? id, CancellationToken ct, string? buildId = null)
     {
-        if (id is null) await LoadIndexAsync(ct);
+        if (id is null)
+        {
+            BuildId = buildId ?? "";
+            await LoadIndexAsync(ct);
+        }
         else if ((Details = await GetDetailsAsync(id, ct)) is null) return NotFound();
         return Page();
     }
@@ -148,8 +153,7 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
         {
             var builds = await db.UnityBuilds.AsNoTracking()
                 .Where(build => build.State == "Succeeded" && build.ActiveTarget == "StandaloneWindows64")
-                .OrderByDescending(build => build.FinishedAt)
-                .ToListAsync(ct);
+                .OrderByDescending(build => build.FinishedAt).ThenBy(build => build.Id).ToListAsync(ct);
             Builds = builds.Select(build => new LoadBuildOption(build.Id, build.ProjectName, build.RequestedAt,
                     StreamingArtifactValidator.LoadPlayerLimit(build) ?? 0))
                 .Where(build => build.PlayerLimit > 0).ToArray();

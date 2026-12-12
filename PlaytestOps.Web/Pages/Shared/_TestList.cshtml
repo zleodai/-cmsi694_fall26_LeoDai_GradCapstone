@@ -5,6 +5,24 @@
     var queuedCount = Model.Tests.Sum(test => test.Runs.Count(run => run.State == "Queued"));
     var activeCount = Model.Tests.Sum(test => test.Runs.Count(run => run.State is "Pending" or "Running"));
 }
+@if (Model.LoadFailed || Model.ConnectedProjects?.Count > 0)
+{
+    <div class="test-catalog-heading">
+        <div>
+            <h2>Test catalog</h2>
+            @if (!Model.LoadFailed && Model.Tests.Count > 0)
+            {
+                <p>@Model.Tests.Count @(Model.Tests.Count == 1 ? "test" : "tests") · Queue one or more to run in sequence. Expand an attempt for its logs.</p>
+            }
+        </div>
+        <form method="get" asp-page="/Index" hx-get="@Url.Page("/Index", "Tests")"
+              hx-target="#test-list" hx-swap="innerHTML" hx-sync="#test-list:drop" hx-disabled-elt="#test-list form button:not([disabled])"
+              hx-indicator="#refresh-indicator" hx-request='{"timeout":15000}'>
+            <span id="refresh-indicator" class="htmx-indicator" role="status">Refreshing…</span>
+            <button id="refresh-tests-button" class="btn btn-outline-secondary refresh-button" type="submit">Refresh tests</button>
+        </form>
+    </div>
+}
 @if (!Model.LoadFailed && (queuedCount + activeCount > 0 || Model.HasActiveWork))
 {
     <div class="queue-summary" role="status" hx-get="@Url.Page("/Index", "Tests")" hx-trigger="every 3s"
@@ -31,16 +49,25 @@
 }
 else if (Model.ConnectedProjects is null || Model.ConnectedProjects.Count == 0)
 {
-    <div class="empty-state">
+    <div class="empty-state test-connect">
         <h2>No Unity Editor connected.</h2>
-        <p><a asp-page="/Editors">Connect a Unity Editor</a>, then refresh to see that project's tests. Saved tests and run history are retained.</p>
+        <p>Connect your project to discover its tests and queue a run.</p>
+        <a asp-page="/Editors" class="btn btn-primary">Connect a Unity Editor</a>
     </div>
+    <nav class="saved-test-work" aria-labelledby="saved-work-title">
+        <h2 id="saved-work-title">Review saved work</h2>
+        <ul>
+            <li><a asp-page="/Builds">Build history</a><span>Find build artifacts and compilation logs.</span></li>
+            <li><a asp-page="/Loads">Load test reports</a><span>Inspect player counts and server performance.</span></li>
+            <li><a asp-page="/Soaks">Soak test reports</a><span>Review stability over longer sessions.</span></li>
+        </ul>
+    </nav>
 }
 else if (Model.Tests.Count == 0)
 {
     <div class="empty-state">
         <h2>No tests discovered.</h2>
-        <p>The connected Editor hasn't synchronized any tests yet. Discover / refresh tests in Unity, then refresh this view.</p>
+        <p>In Unity, open <strong>Tools → PlaytestOps → Open PlaytestOps</strong> and choose <strong>Discover / refresh tests</strong>. Then choose <strong>Refresh tests</strong> here.</p>
     </div>
 }
 else

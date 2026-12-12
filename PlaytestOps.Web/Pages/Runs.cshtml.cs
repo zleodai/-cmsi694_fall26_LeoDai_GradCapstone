@@ -13,9 +13,10 @@ public class RunsModel(ApplicationDbContext database, ILogger<RunsModel> logger)
 
     public async Task<IActionResult> OnGetAsync(string id, string? level, CancellationToken cancellationToken)
     {
-        if (!Guid.TryParseExact(id, "N", out _)) return NotFound();
-        Details = await LoadAsync(id, level, cancellationToken);
-        if (Details.Run is null && !Details.LoadFailed) return NotFound();
+        if (Guid.TryParseExact(id, "N", out _))
+            Details = await LoadAsync(id, level, cancellationToken);
+        if (Details.Run is null && !Details.LoadFailed)
+            Response.StatusCode = StatusCodes.Status404NotFound;
         return Page();
     }
 

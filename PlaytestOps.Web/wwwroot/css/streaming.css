@@ -49,10 +49,12 @@
 .streaming-setup-content { padding: 0 12px 12px; }
 .streaming-form-grid {
     display: grid;
-    grid-template-columns: minmax(200px, 1fr) minmax(155px, .55fr) minmax(105px, .3fr) minmax(105px, .3fr) auto;
+    grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(125px, 1fr)) auto;
     align-items: end;
     gap: 10px;
 }
+.streaming-capture { margin-top: .8rem; }
+.streaming-capture .streaming-form-grid { grid-template-columns: repeat(2, minmax(0, 12rem)); margin-block: .7rem; }
 .streaming-field { display: grid; gap: 4px; min-width: 0; }
 .streaming-field label, .streaming-field-label { font-size: .8rem; font-weight: 650; }
 .streaming-field .form-select, .streaming-field .form-control { min-height: 36px; padding-top: 6px; padding-bottom: 6px; font-size: .85rem; }

@@ -12,7 +12,10 @@
 
 .load-workspace .vcs-card {
     margin: 0;
+    min-width: 0;
 }
+
+.load-workspace .vcs-table-wrap { overflow-x: auto; }
 
 .load-back {
     justify-self: start;

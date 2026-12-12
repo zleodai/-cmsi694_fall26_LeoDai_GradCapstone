@@ -37,7 +37,8 @@ namespace PlaytestOps.Editor
         public static bool Active => lifetime != null;
         public static int SyncedCount { get; private set; }
         public static string LastSync { get; private set; }
-        public static string DefaultAddress => EditorPrefs.GetString("PlaytestOps.ServerAddress", "http://localhost:5282");
+        private const string LocalDashboardAddress = "http://localhost:5286";
+        public static string DefaultAddress => EditorPrefs.GetString("PlaytestOps.ServerAddress", LocalDashboardAddress);
 
         [Serializable] private sealed class Credentials { public string address; public string token; public string expiresAt; }
         [Serializable] private sealed class ProjectIdentity { public string projectId; }
@@ -150,7 +151,7 @@ namespace PlaytestOps.Editor
             if (!Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri) ||
                 (uri.Scheme != "http" && uri.Scheme != "https") || uri.UserInfo.Length != 0 || uri.Query.Length != 0 ||
                 uri.Fragment.Length != 0 || uri.AbsolutePath != "/")
-                throw new InvalidOperationException("Use the server origin, for example http://localhost:5282, without a path.");
+                throw new InvalidOperationException($"Use the server origin, for example {LocalDashboardAddress}, without a path.");
             if (uri.Scheme == "http" && !uri.IsLoopback)
                 throw new InvalidOperationException("Use HTTPS when the server is on another machine.");
             return uri;

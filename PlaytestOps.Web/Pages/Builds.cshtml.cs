@@ -18,13 +18,21 @@ public sealed class BuildsModel(BridgeRegistry registry, IProjectBuildConfigurat
     public IReadOnlyList<UnityBuild> History { get; private set; } = [];
     public string RequestKey { get; private set; } = "";
     public string? Error { get; private set; }
+    public bool AllProjects { get; private set; }
+    public int HistoryPage { get; private set; }
+    public bool HasOlderHistory { get; private set; }
+    private const int HistoryPageSize = 50;
+
     public bool Held { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(string? projectId, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnGetAsync(string? projectId, bool allProjects, int historyPage, CancellationToken cancellationToken)
     {
         if (!BridgeRegistry.IsLocalOperator(HttpContext)) return StatusCode(403);
         SelectProject(projectId);
-        History = await db.UnityBuilds.AsNoTracking().Where(item => SelectedProjectId == null || item.ProjectId == SelectedProjectId).OrderByDescending(item => item.RequestedAt).Take(50).ToArrayAsync(cancellationToken);
+        if (!ModelState.IsValid || historyPage < 0 || historyPage > int.MaxValue / HistoryPageSize - 1) return BadRequest();
+        AllProjects = allProjects;
+        HistoryPage = historyPage;
+        await LoadHistoryAsync(cancellationToken);
         if (SelectedProject is not null)
         {
             var result = await configuration.GetAsync(SelectedProject.ProjectId, cancellationToken);
@@ -48,16 +56,26 @@ public sealed class BuildsModel(BridgeRegistry registry, IProjectBuildConfigurat
         var result = await builds.RequestAsync(projectId, editorSessionId, revision, requestKey, cancellationToken);
         if (result.BuildId is not null) return RedirectToPage("/BuildDetails", new { id = result.BuildId });
         SelectProject(projectId); Error = result.Error;
-        History = await db.UnityBuilds.AsNoTracking().Where(item => item.ProjectId == projectId).OrderByDescending(item => item.RequestedAt).Take(50).ToArrayAsync(cancellationToken);
+        await LoadHistoryAsync(cancellationToken);
         Response.StatusCode = 409;
         return Page();
     }
+    private async Task LoadHistoryAsync(CancellationToken cancellationToken)
+    {
+        string? historyProjectId = AllProjects ? null : SelectedProjectId;
+        var records = await db.UnityBuilds.AsNoTracking()
+            .Where(item => string.IsNullOrEmpty(historyProjectId) || item.ProjectId == historyProjectId)
+            .OrderByDescending(item => item.RequestedAt).ThenByDescending(item => item.Id)
+            .Skip(HistoryPage * HistoryPageSize).Take(HistoryPageSize + 1)
+            .ToArrayAsync(cancellationToken);
+        HasOlderHistory = records.Length > HistoryPageSize;
+        History = records.Take(HistoryPageSize).ToArray();
+    }
+
     private void SelectProject(string? projectId)
     {
         Projects = registry.List().Where(item => item.Connected).OrderBy(item => item.ProjectName).ThenBy(item => item.ProjectId).ToArray();
         SelectedProjectId = string.IsNullOrEmpty(projectId) && Projects.Count == 1 ? Projects[0].ProjectId : projectId;
         SelectedProject = Projects.FirstOrDefault(item => item.ProjectId == SelectedProjectId);
-        if (!string.IsNullOrEmpty(SelectedProjectId) && SelectedProject is null)
-            Error = "The requested Unity Editor is not connected. Only its saved build history is shown; use the current Editor for live build controls.";
     }
 }

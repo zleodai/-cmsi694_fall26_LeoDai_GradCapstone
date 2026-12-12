@@ -9,6 +9,9 @@
 .comparison-page h2 { font-size: 1.3rem; }
 .comparison-page h3 { font-size: 1.05rem; }
 .comparison-page .alert { margin: 0; }
+.comparison-action { justify-self: start; }
+.comparison-recovery { display: grid; gap: .35rem; }
+.comparison-field p, .comparison-panel > p, .comparison-save, .comparison-links { overflow-wrap: anywhere; }
 .comparison-panel, .comparison-results { display: grid; gap: 1rem; min-width: 0; }
 .comparison-panel {
     padding: clamp(1rem, 3vw, 1.5rem);

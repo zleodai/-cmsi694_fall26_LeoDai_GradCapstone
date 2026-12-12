@@ -8,30 +8,54 @@
     <link rel="stylesheet" href="~/css/automations.css" asp-append-version="true" />
 }
 
-<div id="automations">
+<div id="automations" data-local="@(canEdit ? "true" : "false")">
     <h1>Automations</h1>
-    <p class="page-description">Run ordered checks when a branch receives a new changeset.</p>
-    <p id="automation-connection" role="status" class="automation-message">Loading automations…</p>
+    <p class="page-description">Watch a Unity Version Control branch and run a sequence of checks on each new changeset.</p>
+    <p id="automation-connection" role="status" class="automation-message">@(canEdit ? "Loading automations…" : "Open the dashboard on its host machine to view run history and edit rules.")</p>
     <noscript><p>Enable JavaScript to view and configure automations.</p></noscript>
 
-    <div class="automation-grid">
+    @if (canEdit)
+    {
+        <section id="automation-no-bindings" class="vcs-card automation-setup" aria-labelledby="automation-setup-title" hidden>
+            <h2 id="automation-setup-title">Set up a test runner</h2>
+            <p>Branch rules need a dedicated Unity Version Control workspace on the dashboard host.</p>
+            <ol>
+                <li>Install the Unity Version Control command-line client and a licensed Unity Editor on the Windows host. Create a dedicated workspace for the game's repository and keep it closed in Unity while the runner is in use.</li>
+                <li>In <code>PlaytestOps.Web/appsettings.json</code>, add <code>Pipelines:Bindings</code> to the dashboard configuration. Use the game's <code>projectId</code> from <code>ProjectSettings/PlaytestOps.json</code>, the full workspace and Editor paths, and the branch names in promotion order.</li>
+                <li>Restart the dashboard, return here and choose <strong>New rule</strong>.</li>
+            </ol>
+            <details>
+                <summary>Show example runner settings</summary>
+                <p>Merge the <code>Pipelines</code> section into the host configuration and replace the sample values.</p>
+                <pre tabindex="0" aria-label="Example test runner configuration"><code>{
+  "Pipelines": {
+    "Bindings": [
+      {
+        "Id": "arena-runner",
+        "ProjectId": "ab2151ade0004df3a6c700007f000001",
+        "Repository": "ArenaGame@@localhost:8084",
+        "Workspace": "D:\\PlaytestRunners\\ArenaGame",
+        "UnityExe": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.6.0f1\\Editor\\Unity.exe",
+        "Branches": ["/main", "/main/staging", "/main/prod"]
+      }
+    ]
+  }
+}</code></pre>
+            </details>
+        </section>
+    }
+
+    <div class="automation-grid" hidden="@(!canEdit)">
         <section class="vcs-card" aria-labelledby="automation-rules-title">
             <div class="automation-heading">
                 <h2 id="automation-rules-title">Branch rules</h2>
                 @if (canEdit)
                 {
-                    <button id="automation-new" class="btn btn-primary btn-sm" type="button" disabled>New rule</button>
+                    <button id="automation-new" class="btn btn-primary btn-sm" type="button" hidden>New rule</button>
                 }
             </div>
-            @if (canEdit)
-            {
-                <p id="automation-no-bindings" class="automation-message" hidden>Configure a pipeline binding to add a branch rule.</p>
-            }
-            else
-            {
-                <p class="automation-message">Open the dashboard on its host machine to edit rules.</p>
-            }
-            <p id="automation-no-rules" class="automation-message" hidden>No branch rules yet.</p>
+            <p id="automation-no-rules" class="automation-message" hidden></p>
+            <p class="automation-message" hidden id="automation-rule-help">Choose a test runner and a branch, then add steps in the order they should run.</p>
             <ul id="automation-rules" class="automation-list"></ul>
 
             @if (canEdit)
@@ -42,15 +66,17 @@
                         <legend id="automation-editor-title">New rule</legend>
                         <label class="form-label" for="automation-name">Name</label>
                         <input class="form-control" id="automation-name" maxlength="128" required />
-                        <label class="form-label" for="automation-binding">Binding</label>
+                        <label class="form-label" for="automation-binding">Test runner</label>
                         <select class="form-select" id="automation-binding" required></select>
-                        <label class="form-label" for="automation-branch">Branch</label>
+                        <label class="form-label" for="automation-branch">Watched branch</label>
                         <select class="form-select" id="automation-branch" required></select>
                         <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="automation-enabled" />
-                            <label class="form-check-label" for="automation-enabled">Enabled</label>
+                            <input class="form-check-input" type="checkbox" id="automation-enabled" aria-describedby="automation-enabled-hint" />
+                            <label class="form-check-label" for="automation-enabled">Watch for new changesets</label>
                         </div>
+                        <p id="automation-enabled-hint" class="automation-message">When first enabled, the rule starts watching from the current branch head. Check in a new changeset to trigger a run.</p>
                         <h3>Steps</h3>
+                        <p class="automation-message">Put a build before load or soak tests. If you add a promotion, put it last.</p>
                         <ol id="automation-editor-steps" class="automation-steps"></ol>
                         <div class="automation-buttons">
                             <button id="automation-add-step" class="btn btn-outline-secondary btn-sm" type="button">Add step</button>
@@ -67,8 +93,9 @@
         </section>
 
         <section class="vcs-card" aria-labelledby="automation-runs-title">
-            <h2 id="automation-runs-title">Recent runs</h2>
-            <p id="automation-no-runs" class="automation-message" hidden>No runs yet.</p>
+            <h2 id="automation-runs-title">Run history</h2>
+            <p id="automation-no-runs" class="automation-message" hidden></p>
+            <p class="automation-message" id="automation-run-help" hidden>Expand a run to inspect its steps, reports and logs.</p>
             <ul id="automation-runs" class="automation-list"></ul>
         </section>
     </div>

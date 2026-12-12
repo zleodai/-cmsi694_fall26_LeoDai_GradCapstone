@@ -27,6 +27,10 @@ else
             }
         </div>
     }
+    @if (Model.RequestedBuildUnavailable)
+    {
+        <p class="alert alert-warning" role="status">The requested build is unavailable for this test. <a asp-page="/Builds">Open Builds</a></p>
+    }
     <div class="soak-index-grid">
         <section class="vcs-card soak-launch" aria-labelledby="new-load-title">
             <h2 id="new-load-title">New run</h2>
@@ -47,6 +51,7 @@ else
                         <div class="col-12">
                             <label class="form-label" asp-for="BuildId">Approved Windows build</label>
                             <select class="form-select" asp-for="BuildId" required>
+                                @if (Model.RequestedBuildUnavailable) { <option value="" selected>Choose an eligible build</option> }
                                 @foreach (var build in Model.Builds)
                                 {
                                     <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · up to @build.PlayerLimit players configured</option>
@@ -58,29 +63,34 @@ else
                             <input class="form-control" asp-for="Targets" aria-describedby="load-target-help" maxlength="1024" required />
                             <p class="form-text mb-0" id="load-target-help">Enter increasing totals separated by commas. Each total includes the playable host. The host and clients run on this machine.</p>
                         </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="HoldSeconds">Measure each stage (s)</label>
-                            <input class="form-control" asp-for="HoldSeconds" min="5" max="1800" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="SettleSeconds">Settle after joins (s)</label>
-                            <input class="form-control" asp-for="SettleSeconds" min="0" max="300" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="JoinBatchSize">Clients per join batch</label>
-                            <input class="form-control" asp-for="JoinBatchSize" min="1" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="JoinIntervalSeconds">Time between batches (s)</label>
-                            <input class="form-control" asp-for="JoinIntervalSeconds" min="0" max="60" required />
-                        </div>
                     </div>
+                    <details class="my-3">
+                        <summary>Advanced stage timing and joins</summary>
+                        <div class="row g-3 mt-0">
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="HoldSeconds">Measure each stage (s)</label>
+                                <input class="form-control" asp-for="HoldSeconds" min="5" max="1800" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="SettleSeconds">Settle after joins (s)</label>
+                                <input class="form-control" asp-for="SettleSeconds" min="0" max="300" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="JoinBatchSize">Clients per join batch</label>
+                                <input class="form-control" asp-for="JoinBatchSize" min="1" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="JoinIntervalSeconds">Time between batches (s)</label>
+                                <input class="form-control" asp-for="JoinIntervalSeconds" min="0" max="60" required />
+                            </div>
+                        </div>
+                    </details>
                     <div class="form-check mt-3">
                         <input class="form-check-input" asp-for="GraphicsEnabled" />
                         <label class="form-check-label" asp-for="GraphicsEnabled">Render the game on each player</label>
                     </div>
                     <details class="my-3">
-                        <summary>Activity and thresholds</summary>
+                        <summary>Advanced activity and thresholds</summary>
                         <div class="row g-3 mt-0">
                             <div class="col-sm-6">
                                 <label class="form-label" asp-for="Seed">Activity seed</label>

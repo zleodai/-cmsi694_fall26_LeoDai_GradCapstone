@@ -25,7 +25,7 @@
     <section class="vcs-card soak-players"><h2>Players</h2>
     @if (Model.Players.Count == 0) { <p>Waiting for player processes.</p> }
     else {
-        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Player</th><th>Confirmed inputs / shots</th><th>Activity cycles</th><th>Last sample</th><th>Errors / departures</th><th>Cleanup</th></tr></thead><tbody>
+        <div class="vcs-table-wrap" tabindex="0" aria-label="Player activity and cleanup"><table class="vcs-table"><thead><tr><th scope="col">Player</th><th scope="col">Confirmed inputs / shots</th><th scope="col">Activity cycles</th><th scope="col">Last sample</th><th scope="col">Errors / departures</th><th scope="col">Cleanup</th></tr></thead><tbody>
         @foreach (var p in Model.Players) {
             var sample = latest.GetValueOrDefault(p.PlayerIndex);
             <tr><td>@Player(p.PlayerIndex) @if (Model.CanOperate && p.ProcessId.HasValue) { <span>· PID @p.ProcessId</span> }</td>
@@ -41,7 +41,7 @@
     <p>Memory growth ≤ @Model.Limits.MemoryGrowthMiB MiB after @Model.Limits.WarmupSeconds s warmup · process CPU ≤ @Model.Limits.CpuPercent% over @Model.Limits.CpuWindowSeconds s · client p95 RTT ≤ @Model.Limits.ClientP95RttMs ms · minimum metric coverage @Model.Limits.MinimumCoveragePercent%.</p>
     @if (Model.Report is { } report) {
         @if (report.PeakGroupPrivateMiB is double peak) { <p>Peak private memory across all players · @Value(peak) MiB</p> }
-        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Player</th><th>Coverage</th><th>Memory growth</th><th>Mean CPU</th><th>Client p95 RTT</th></tr></thead><tbody>
+        <div class="vcs-table-wrap" tabindex="0" aria-label="Per-player threshold measurements"><table class="vcs-table"><thead><tr><th scope="col">Player</th><th scope="col">Coverage</th><th scope="col">Memory growth</th><th scope="col">Mean CPU</th><th scope="col">Client p95 RTT</th></tr></thead><tbody>
         @foreach (var p in report.Players) {
             <tr><td>@Player(p.PlayerIndex)</td><td>@Value(p.CoveragePercent)%</td><td>@Value(p.MemoryGrowthMiB) MiB</td><td>@Value(p.MeanCpuPercent)%</td><td>@(p.PlayerIndex == 0 ? "Local" : Value(p.P95GameRttMs) + " ms")</td></tr>
         }

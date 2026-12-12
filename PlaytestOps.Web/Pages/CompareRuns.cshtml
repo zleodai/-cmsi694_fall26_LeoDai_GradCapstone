@@ -39,12 +39,21 @@
 <div class="comparison-page">
     <header>
         <h1>Compare runs</h1>
-        <p class="page-description">Compare a soak run against a baseline to see what changed for each player.</p>
+        <p class="page-description">Compare two finished soak runs with recorded measurements from the same project and scenario.</p>
     </header>
 
     @if (Model.Error is { } error)
     {
-        <div class="alert alert-danger" role="alert">@error</div>
+        <div class="alert alert-danger comparison-recovery" role="alert">
+            <p>@error</p>
+            <div class="comparison-links">
+                @if (Model.Projects.Count > 0)
+                {
+                    <a asp-page="/CompareRuns" asp-route-projectId="@project?.Id">Choose different runs</a>
+                }
+                <a asp-page="/Soaks">Open Soak tests</a>
+            </div>
+        </div>
     }
     @if (Model.Notice is { } notice)
     {
@@ -54,8 +63,8 @@
     {
         <section class="comparison-panel">
             <h2>No measured runs yet</h2>
-            <p>Complete a soak run with player measurements to use it as a baseline. A second run lets you compare results.</p>
-            <a asp-page="/Soaks">Open soak tests</a>
+            <p>Open Soak tests to start a run or check the status of an existing run. Once two runs from the same project and scenario finish with measurements, you can compare them here.</p>
+            <a class="btn btn-primary comparison-action" asp-page="/Soaks">Open Soak tests</a>
         </section>
     }
     else if (Model.Projects.Count > 0)
@@ -84,15 +93,23 @@
             @if (baselines.Count == 0 && pendingCandidate is not null)
             {
                 <p>Candidate run · <a asp-page="/Soaks" asp-route-id="@pendingCandidate.Id">@pendingLabel</a></p>
-                <p>Complete another measured soak for this project and scenario to use as the baseline.</p>
-                <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the baseline</a>
+                <p>Finish another measured soak for the <strong>@pendingCandidate.Scenario</strong> scenario in this project to compare.</p>
+                <div class="comparison-links">
+                    <a asp-page="/Soaks">Open Soak tests</a>
+                    <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the reference</a>
+                </div>
             }
             else if (baselines.Count == 0)
             {
-                <p>This project has no eligible soak runs. <a asp-page="/Soaks">View soak tests</a></p>
+                <p>This project has no finished soaks with recorded measurements. <a asp-page="/Soaks">Open Soak tests</a></p>
             }
             else
             {
+                @if (Model.Runs.Count == 1 && baseline is null)
+                {
+                    var onlyRun = Model.Runs[0];
+                    <p>One measured run is available. <a asp-page="/Soaks" asp-route-id="@onlyRun.Id">Inspect this run</a> or <a asp-page="/Soaks">open Soak tests</a> to run <strong>@onlyRun.Scenario</strong> again in this project.</p>
+                }
                 <div class="comparison-selectors">
                     <form class="comparison-field" method="get" asp-page="/CompareRuns">
                         <input type="hidden" name="projectId" value="@Model.ProjectId" />
@@ -100,22 +117,23 @@
                         {
                             <input type="hidden" name="candidateId" value="@pendingCandidate.Id" />
                         }
-                        <label for="comparison-baseline">Baseline run</label>
-                        <select id="comparison-baseline" name="baselineId" class="form-select" required>
-                            <option value="">Choose a baseline</option>
+                        <label for="comparison-baseline">Reference run (baseline)</label>
+                        <p id="comparison-baseline-hint">Use this run as the starting point for measuring change.</p>
+                        <select id="comparison-baseline" aria-describedby="comparison-baseline-hint" name="baselineId" class="form-select" required>
+                            <option value="">Choose a reference run</option>
                             @foreach (var option in baselines)
                             {
                                 <option value="@option.Id" selected="@(option.Id == Model.BaselineId)">@option.Label@(option.Id == Model.SavedBaselineId ? " · Saved baseline" : "")</option>
                             }
                         </select>
-                        <button type="submit" class="btn btn-outline-secondary">@(pendingCandidate is null ? "Use baseline" : "Compare with this baseline")</button>
+                        <button type="submit" class="btn btn-outline-secondary">@(pendingCandidate is null ? "Use reference run" : "Compare with this reference")</button>
                     </form>
                     <div class="comparison-field">
                         @if (pendingCandidate is not null)
                         {
                             <h3>Candidate run</h3>
                             <a asp-page="/Soaks" asp-route-id="@pendingCandidate.Id">@pendingLabel</a>
-                            <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the baseline</a>
+                            <a asp-page="/CompareRuns" asp-route-projectId="@Model.ProjectId" asp-route-baselineId="@pendingCandidate.Id">Use this run as the reference</a>
                         }
                         else if (baseline is not null && Model.Candidates.Count > 0)
                         {
@@ -123,7 +141,8 @@
                                 <input type="hidden" name="projectId" value="@Model.ProjectId" />
                                 <input type="hidden" name="baselineId" value="@baseline.Id" />
                                 <label for="comparison-candidate">Candidate run</label>
-                                <select id="comparison-candidate" name="candidateId" class="form-select" required>
+                                <p id="comparison-candidate-hint">Choose another run of <strong>@baseline.Scenario</strong> to compare against the reference.</p>
+                                <select id="comparison-candidate" aria-describedby="comparison-candidate-hint" name="candidateId" class="form-select" required>
                                     <option value="">Choose a run to compare</option>
                                     @foreach (var option in Model.Candidates)
                                     {
@@ -136,7 +155,15 @@
                         else
                         {
                             <h3>Candidate run</h3>
-                            <p>@(baseline is null ? "Select a baseline to see compatible runs." : "No other compatible run is available. Complete another soak for this project and scenario to compare measurements.")</p>
+                            @if (baseline is null)
+                            {
+                                <p>Choose a reference run to see candidates from the same scenario.</p>
+                            }
+                            else
+                            {
+                                <p>Finish another measured soak for the <strong>@baseline.Scenario</strong> scenario in this project.</p>
+                                <a asp-page="/Soaks">Open Soak tests</a>
+                            }
                         }
                     </div>
                 </div>
@@ -144,6 +171,11 @@
             @if (baseline is not null)
             {
                 <div class="comparison-save">
+                    <a asp-page="/Soaks" asp-route-id="@baseline.Id">Inspect reference run</a>
+                    @if (candidate is not null)
+                    {
+                        <a asp-page="/Soaks" asp-route-id="@candidate.Id">Inspect candidate run</a>
+                    }
                     @if (baseline.Id == Model.SavedBaselineId)
                     {
                         <p>This run is the saved baseline for this project and scenario.</p>
@@ -153,10 +185,10 @@
                         <form method="post" asp-page-handler="SaveBaseline">
                             <input type="hidden" name="projectId" value="@Model.ProjectId" />
                             <input type="hidden" name="baselineId" value="@baseline.Id" />
-                            <input type="hidden" name="candidateId" value="@Model.CandidateId" />
+                            <input type="hidden" name="candidateId" value="@(Model.Error is null ? Model.CandidateId : null)" />
                             <button type="submit" class="btn btn-outline-secondary">Save baseline</button>
                         </form>
-                        <p>Remember <a asp-page="/Soaks" asp-route-id="@baseline.Id">run @(baseline.Id[..Math.Min(8, baseline.Id.Length)])</a> for this project and scenario.</p>
+                        <p>Use this run by default for this project and scenario.</p>
                     }
                     else
                     {
@@ -169,7 +201,10 @@
 
     @if (result?.Error is { } comparisonError && comparisonError != Model.Error)
     {
-        <div class="alert alert-danger" role="alert">@comparisonError</div>
+        <div class="alert alert-danger comparison-recovery" role="alert">
+            <p>@comparisonError</p>
+            <a asp-page="/Soaks">Open Soak tests</a>
+        </div>
     }
     @if (baseline is not null && candidate is not null)
     {

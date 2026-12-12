@@ -1,0 +1,46 @@
+.test-connect .btn {
+    margin-top: 1rem;
+}
+
+.saved-test-work {
+    margin-block: 2rem;
+}
+
+.saved-test-work h2,
+.test-catalog-heading h2 {
+    font-size: 1.25rem;
+    margin: 0 0 .6rem;
+}
+
+.saved-test-work ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 1rem;
+    list-style: none;
+    padding: 0;
+}
+
+.saved-test-work li {
+    border-top: 1px solid var(--border);
+    padding-block: .8rem;
+}
+
+.saved-test-work a {
+    font-weight: 600;
+}
+
+.saved-test-work span,
+.test-catalog-heading p {
+    display: block;
+    margin: .35rem 0 0;
+    color: var(--text-muted);
+}
+
+.test-catalog-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    margin-bottom: 1rem;
+}

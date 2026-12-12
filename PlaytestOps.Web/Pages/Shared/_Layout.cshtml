@@ -1,7 +1,33 @@
 @inject PlaytestOps.Web.Bridge.BridgeRegistry EditorRegistry
 @{
-    var currentPage = ViewContext.RouteData.Values["page"] as string;
-    var connectedEditor = EditorRegistry.ConnectedEditor();
+    var page = ViewContext.RouteData.Values["page"] as string;
+    var active = page switch
+    {
+        "/Runs" => "/Index",
+        "/BuildDetails" or "/DeleteBuild" => "/Builds",
+        _ => page
+    };
+    var editor = EditorRegistry.ConnectedEditor();
+    var navigation = new (string Group, (string Page, string Label, string Icon)[] Items)[]
+    {
+        ("Project", [
+            ("/Editors", "Editors", "M3 4h18v12H3z M8 20h8 M12 16v4"),
+            ("/Scripts", "Scripts", "M8 7l-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16"),
+            ("/VersionControl", "Version control", "M6 8v8 M9 18h2a7 7 0 007-7v-1 M9 5a3 3 0 11-6 0 3 3 0 016 0z M9 19a3 3 0 11-6 0 3 3 0 016 0z M21 7a3 3 0 11-6 0 3 3 0 016 0z")
+        ]),
+        ("Build & release", [
+            ("/BuildSettings", "Build settings", "M3 6h7m4 0h7 M3 12h12m4 0h2 M3 18h2m4 0h12 M10 3v6m5 0v6M5 15v6"),
+            ("/Builds", "Builds", "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"),
+            ("/Automations", "Automations", "M14 2L4 14h7l-1 8 10-13h-7z")
+        ]),
+        ("Playtest", [
+            ("/Index", "Tests", "M9 3h6m-5 0v6l-6 10a1 1 0 001 2h14a1 1 0 001-2l-6-10V3 M7 15h10"),
+            ("/Streaming", "Streaming", "M3 5h18v14H3z M10 9l5 3-5 3z"),
+            ("/Loads", "Load tests", "M3 20h18 M6 16v-4 M12 16V8 M18 16V4"),
+            ("/Soaks", "Soak tests", "M2 13h4l3-8 5 15 3-9 2 2h3"),
+            ("/CompareRuns", "Compare runs", "M4 5h14l-3-3m3 3-3 3 M20 17H6l3-3m-3 3 3 3")
+        ])
+    };
 }
 <!DOCTYPE html>
 <html lang="en" data-theme="dark" data-bs-theme="dark">
@@ -9,7 +35,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
-    <title>@ViewData["Title"] - PlaytestOps.Web</title>
+    <title>@ViewData["Title"] - PlaytestOps</title>
     <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false}' />
     <script type="importmap"></script>
     <script src="~/js/theme.js" asp-append-version="true"></script>
@@ -19,42 +45,57 @@
     @await RenderSectionAsync("Styles", required: false)
 </head>
 <body>
-    <div class="container">
-        <nav class="dashboard-nav" aria-label="Primary navigation">
-            <a class="dashboard-brand" asp-page="/Index">PlaytestOps</a>
-            <div class="dashboard-nav-actions">
-                <div class="dashboard-nav-links">
-                    <a asp-page="/Index" aria-current="@(currentPage == "/Index" ? "page" : null)">Tests</a>
-                    <a asp-page="/Scripts" aria-current="@(currentPage == "/Scripts" ? "page" : null)">Scripts</a>
-                    <a asp-page="/VersionControl" aria-current="@(currentPage == "/VersionControl" ? "page" : null)">Version control</a>
-                    <a asp-page="/Automations" aria-current="@(currentPage == "/Automations" ? "page" : null)">Automations</a>
-                    <a asp-page="/BuildSettings" aria-current="@(currentPage == "/BuildSettings" ? "page" : null)">Build settings</a>
-                    <a asp-page="/Builds" aria-current="@(currentPage is "/Builds" or "/BuildDetails" or "/DeleteBuild" ? "page" : null)">Builds</a>
-                    <a asp-page="/Streaming" aria-current="@(currentPage == "/Streaming" ? "page" : null)">Streaming</a>
-                    <a asp-page="/Soaks" aria-current="@(currentPage == "/Soaks" ? "page" : null)">Soak tests</a>
-                    <a asp-page="/Loads" aria-current="@(currentPage == "/Loads" ? "page" : null)">Load tests</a>
-                    <a asp-page="/Editors" aria-current="@(currentPage == "/Editors" ? "page" : null)">Editors</a>
-                </div>
-                <button id="theme-toggle" class="btn btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="true" hidden>
-                    <span data-theme-label>Dark</span>
-                </button>
+    <a href="#dashboard-main" class="dashboard-skip">Skip to content</a>
+    <div class="dashboard-shell">
+        <header class="dashboard-bar">
+            <a class="dashboard-brand" asp-page="/Index">
+                <svg class="dashboard-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none">
+                    <rect width="32" height="32" rx="8" fill="currentColor" />
+                    <path d="M7 17h4l3-8 4 15 3-9h4" />
+                </svg>
+                PlaytestOps
+            </a>
+            <div id="dashboard-editor-context" class="dashboard-editor-context">
+                <span class="editor-state-dot @(editor is null ? "" : "is-connected")" aria-hidden="true"></span>
+                @if (editor is null)
+                {
+                    <span>Editor: <strong>Not connected</strong></span>
+                    <a asp-page="/Editors">Connect Editor</a>
+                }
+                else
+                {
+                    <span>Active Editor: <a asp-page="/Editors">@editor.ProjectName</a> <span class="editor-version">· Unity @editor.UnityVersion</span></span>
+                }
             </div>
+            <button id="theme-toggle" class="btn btn-outline-secondary theme-toggle" type="button" aria-label="Dark mode" aria-pressed="true" hidden>
+                <span data-theme-label>Dark</span>
+            </button>
+            <button id="dashboard-menu" class="btn btn-outline-secondary dashboard-menu" type="button" aria-controls="dashboard-navigation" aria-expanded="false" hidden>Menu</button>
+        </header>
+        <nav id="dashboard-navigation" class="dashboard-nav" aria-label="Primary navigation">
+            @foreach (var group in navigation)
+            {
+                <div class="dashboard-nav-group">
+                    <p class="dashboard-nav-label">@group.Group</p>
+                    @foreach (var item in group.Items)
+                    {
+                        <a asp-page="@item.Page" aria-current="@(active == item.Page ? "page" : null)">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="@item.Icon" /></svg>
+                            @item.Label
+                        </a>
+                    }
+                </div>
+            }
         </nav>
-        <p id="dashboard-editor-context" class="page-description">
-            Active Editor:
-            <a asp-page="/Editors">@(connectedEditor is null ? "Not connected" : connectedEditor.ProjectName + " · " + connectedEditor.UnityVersion)</a>
-            · One connection shared by all dashboard tabs.
-        </p>
-        <main role="main" class="pb-3">
+        <main id="dashboard-main" class="dashboard-main" tabindex="-1">
             @RenderBody()
         </main>
     </div>
-
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/lib/htmx/htmx.min.js" asp-append-version="true"></script>
+    <script src="~/js/navigation.js" asp-append-version="true"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
-
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

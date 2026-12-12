@@ -29,7 +29,10 @@ else if (Model.Run is { } run)
             <div><dt>Run ID</dt><dd class="run-id">@run.Id</dd></div>
         </dl>
         @if (!string.IsNullOrEmpty(run.Message)) { <h3>Result / error</h3><pre class="run-output">@run.Message</pre> }
-        @if (!string.IsNullOrEmpty(run.StackTrace)) { <h3>Result stack trace</h3><pre class="run-output">@run.StackTrace</pre> }
+        @if (!string.IsNullOrEmpty(run.StackTrace))
+        {
+            <details class="test-output-details"><summary>Result stack trace</summary><pre class="run-output">@run.StackTrace</pre></details>
+        }
         @if (!string.IsNullOrEmpty(run.Output))
         {
             <details class="test-output-details"><summary>Unity Test Framework output</summary><pre class="run-output">@run.Output</pre></details>
@@ -50,7 +53,7 @@ else if (Model.Run is { } run)
         }
         else if (Model.Logs.Count == 0)
         {
-            <p class="empty-log">No captured messages match this level. Select All levels to see the complete captured log.</p>
+            <p class="empty-log">No captured messages match this level. <a asp-page="/Runs" asp-route-id="@run.Id">Show all levels</a></p>
         }
         else
         {

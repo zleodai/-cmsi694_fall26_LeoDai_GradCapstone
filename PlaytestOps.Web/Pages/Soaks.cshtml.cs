@@ -19,6 +19,7 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     public SoakDetails? Details { get; private set; }
     public bool CanCompare { get; private set; }
     public string? Error { get; private set; }
+    public bool RequestedBuildUnavailable => CanOperate && !string.IsNullOrEmpty(BuildId) && Builds.All(build => build.Id != BuildId);
     public string? ConflictId { get; private set; }
     public bool CanOperate => StreamingEndpoints.IsLocalRequest(HttpContext);
     [BindProperty] public string RequestKey { get; set; } = Guid.NewGuid().ToString("N");
@@ -31,9 +32,13 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     [BindProperty] public double CpuPercent { get; set; } = SoakThresholds.Default.CpuPercent;
     [BindProperty] public double ClientP95RttMs { get; set; } = SoakThresholds.Default.ClientP95RttMs;
 
-    public async Task<IActionResult> OnGetAsync(string? id, [FromServices] SoakComparisonReader comparisons, CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(string? id, [FromServices] SoakComparisonReader comparisons, CancellationToken ct, string? buildId = null)
     {
-        if (id is null) await LoadIndexAsync(ct);
+        if (id is null)
+        {
+            BuildId = buildId ?? "";
+            await LoadIndexAsync(ct);
+        }
         else if ((Details = await GetDetailsAsync(id, ct)) is null) return NotFound();
         else if (Details.Run.State == "Finished") CanCompare = await comparisons.ProjectOfAsync(id, ct) is not null;
         return Page();
@@ -95,8 +100,9 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     {
         if (CanOperate)
         {
-            var builds = await db.UnityBuilds.AsNoTracking().Where(b => b.State == "Succeeded" && b.ActiveTarget == "StandaloneWindows64")
-                .OrderByDescending(b => b.FinishedAt).ToListAsync(ct);
+            var builds = await db.UnityBuilds.AsNoTracking()
+                .Where(build => build.State == "Succeeded" && build.ActiveTarget == "StandaloneWindows64")
+                .OrderByDescending(build => build.FinishedAt).ThenBy(build => build.Id).ToListAsync(ct);
             Builds = builds.Where(b => StreamingArtifactValidator.SupportsLaunchProfile(b, StreamingSupervisor.SoakProfile)).ToArray();
         }
         History = await db.SoakRuns.AsNoTracking().OrderByDescending(r => r.CreatedUtc).Take(50).ToListAsync(ct);

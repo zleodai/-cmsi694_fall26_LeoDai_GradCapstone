@@ -8,17 +8,16 @@
 <section class="dashboard-heading vcs-heading" aria-labelledby="vcs-title">
     <div>
         <h1 id="vcs-title">Unity Version Control</h1>
-        <p class="page-description">Read-only workspace information from one connected Unity Editor.</p>
+        <p class="page-description">Review the connected project’s workspace, pending files, and changeset history.</p>
     </div>
-    <form method="get" asp-page="/VersionControl">
-        <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
-        <input type="hidden" name="scope" value="@Model.Scope" />
-        <input type="hidden" name="offset" value="@Model.Offset" />
-        <button type="submit" class="btn btn-primary refresh-button">Refresh UVCS</button>
-    </form>
+    @if (Model.SelectedProject is not null)
+    {
+        <a class="btn btn-outline-secondary refresh-button" asp-page="/VersionControl" asp-route-projectId="@Model.SelectedProjectId"
+           asp-route-scope="@Model.Scope" asp-route-offset="@Model.Offset">Reload workspace</a>
+    }
 </section>
 
-@if (Model.Projects.Count > 0)
+@if (Model.Projects.Count > 1 || (Model.Projects.Count == 1 && Model.SelectedProject is null))
 {
     <form method="get" asp-page="/VersionControl" class="source-controls vcs-controls">
         <div class="source-control">
@@ -31,28 +30,17 @@
                 }
             </select>
         </div>
-        <div class="source-control">
-            <label for="vcs-scope">Changeset history scope</label>
-            <select id="vcs-scope" class="form-select" name="scope">
-                <option value="repository" selected="@(Model.Scope == "repository")">Entire repository</option>
-                <option value="branch" selected="@(Model.Scope == "branch")">Current branch</option>
-            </select>
-        </div>
-        <button type="submit" class="btn btn-outline-secondary">View version control</button>
+        <input type="hidden" name="scope" value="@Model.Scope" />
+        <button type="submit" class="btn btn-outline-secondary">View project</button>
     </form>
 }
 
-<div class="source-scope vcs-help">
-    <p>Refresh reads the selected Editor's saved workspace and UVCS server metadata. It never checks in, updates, pulls, merges, switches branches, or edits project files. No idle polling runs on this page.</p>
-    <p>Pending changes are uncommitted files, not pending commits. Unsaved Unity edits and draft check-in comments aren't included. Metadata is not saved in the PlaytestOps database.</p>
-    <p>The current adapter requires a configured UVCS command-line client on a Windows Editor host. Sign in through the UVCS client; dashboard refresh never requests or relays UVCS credentials.</p>
-</div>
-
-@if (Model.ProjectUnavailable)
+@if (Model.ProjectUnavailable || Model.Projects.Count == 0)
 {
     <div class="empty-state" role="status">
-        <h2>The selected Unity Editor isn't connected.</h2>
-        <p>Version-control data has been cleared from this view. <a asp-page="/Editors">Connect the project</a> and refresh, or choose another connected Editor.</p>
+        <h2>@(Model.ProjectUnavailable ? "The selected Unity project is disconnected" : "No Unity Editor connected")</h2>
+        <p>Open your project in Unity, then connect its Editor to view the workspace and changeset history.</p>
+        <a class="btn btn-primary" asp-page="/Editors">Open Editors</a>
     </div>
 }
 else if (Model.Error is not null)
@@ -62,18 +50,11 @@ else if (Model.Error is not null)
         <p>@Model.Error</p>
     </div>
 }
-else if (Model.Projects.Count == 0)
-{
-    <div class="empty-state">
-        <h2>No Unity Editor connected.</h2>
-        <p><a asp-page="/Editors">Connect a Unity Editor</a>, then refresh to view its UVCS workspace.</p>
-    </div>
-}
 else if (Model.SelectedProject is null)
 {
     <div class="empty-state">
         <h2>Choose a connected project.</h2>
-        <p>Select a project above and choose View version control. Only that Editor's UVCS workspace will be queried.</p>
+        <p>Select a project above to view its workspace and changeset history.</p>
     </div>
 }
 else if (Model.Snapshot is { State: not "available" } unavailable)
@@ -102,7 +83,11 @@ else if (Model.Snapshot is { } snapshot)
                 <div><dt>Branch head changeset</dt><dd>@VersionControlModel.ChangesetNumber(snapshot.Workspace.HeadChangeset)</dd></div>
                 <div><dt>Checked by Editor</dt><dd><time datetime="@snapshot.CapturedAtUtc">@VersionControlModel.Utc(snapshot.CapturedAtUtc)</time></dd></div>
             </dl>
-            <p class="vcs-timestamp">This is a point-in-time read, not a live subscription. Refresh after changing files, selectors, or workspace settings in Unity or UVCS.</p>
+            <details>
+                <summary>About workspace data</summary>
+                <p>Reload workspace to read the latest saved files and server metadata. Pending changes are saved, uncommitted files. Use Unity Version Control to check in, update, or switch branches.</p>
+                <p>The Editor host needs a configured Windows UVCS command-line client. Sign in through that client.</p>
+            </details>
         </section>
 
         <section id="vcs-pending" class="vcs-card" aria-labelledby="vcs-pending-title" data-vcs-section-state="@snapshot.Pending.State">
@@ -138,7 +123,7 @@ else if (Model.Snapshot is { } snapshot)
 
         <section id="vcs-incoming" class="vcs-card" aria-labelledby="vcs-incoming-title" data-vcs-section-state="@snapshot.Incoming.State">
             <div class="vcs-section-heading"><h2 id="vcs-incoming-title">Incoming changesets</h2><span>@(snapshot.Incoming.State == "available" ? snapshot.Incoming.Changesets.Length.ToString() + " listed" : "Unavailable")</span></div>
-            <p class="vcs-section-help">Verified ancestor history from the loaded changeset to this branch's head. This is not a merge/conflict preview, cross-branch comparison, or a list of incoming file differences. Long incoming comments may be clipped to 4,096 characters.</p>
+            <p class="vcs-section-help">Changesets between the loaded changeset and the head of this branch.</p>
             @if (snapshot.Incoming.State != "available")
             {
                 <p class="vcs-unavailable" role="status">@VersionControlService.ErrorMessage(snapshot.Incoming.ErrorCode)</p>
@@ -167,8 +152,18 @@ else if (Model.Snapshot is { } snapshot)
         </section>
 
         <section id="vcs-history" class="vcs-card" aria-labelledby="vcs-history-title" data-vcs-section-state="@snapshot.History.State">
-            <div class="vcs-section-heading"><h2 id="vcs-history-title">Changeset history</h2><span>@(Model.Scope == "branch" ? "Current branch" : "Entire repository")</span></div>
-            <p class="vcs-section-help">Newest-first history, up to 50 changesets per page. Other branch changesets in repository history are not automatically incoming changes for this workspace. Long history comments may be clipped to 1,024 characters.</p>
+            <h2 id="vcs-history-title">Changeset history</h2>
+            <form method="get" asp-page="/VersionControl" asp-fragment="vcs-history" class="source-controls vcs-controls">
+                <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
+                <div class="source-control">
+                    <label for="vcs-scope">History scope</label>
+                    <select id="vcs-scope" class="form-select" name="scope">
+                        <option value="repository" selected="@(Model.Scope == "repository")">Entire repository</option>
+                        <option value="branch" selected="@(Model.Scope == "branch")">Current branch</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-outline-secondary">View history</button>
+            </form>
             @if (snapshot.History.State != "available")
             {
                 <p class="vcs-unavailable" role="status">@VersionControlService.ErrorMessage(snapshot.History.ErrorCode)</p>
@@ -195,12 +190,12 @@ else if (Model.Snapshot is { } snapshot)
                 <nav class="vcs-pagination" aria-label="Changeset history pages">
                     @if (Model.Offset > 0)
                     {
-                        <a class="btn btn-outline-secondary" asp-page="/VersionControl" asp-route-projectId="@Model.SelectedProjectId" asp-route-scope="@Model.Scope" asp-route-offset="@Model.PreviousOffset" data-vcs-page="previous">Newer changesets</a>
+                        <a class="btn btn-outline-secondary" asp-page="/VersionControl" asp-route-projectId="@Model.SelectedProjectId" asp-route-scope="@Model.Scope" asp-route-offset="@Model.PreviousOffset" asp-fragment="vcs-history" data-vcs-page="previous">Newer changesets</a>
                     }
-                    <span>Offset @Model.Offset · @snapshot.History.Changesets.Length listed</span>
+                    <span>@snapshot.History.Changesets.Length changesets shown</span>
                     @if (Model.CanViewNext)
                     {
-                        <a class="btn btn-outline-secondary" asp-page="/VersionControl" asp-route-projectId="@Model.SelectedProjectId" asp-route-scope="@Model.Scope" asp-route-offset="@Model.NextOffset" data-vcs-page="next">Older changesets</a>
+                        <a class="btn btn-outline-secondary" asp-page="/VersionControl" asp-route-projectId="@Model.SelectedProjectId" asp-route-scope="@Model.Scope" asp-route-offset="@Model.NextOffset" asp-fragment="vcs-history" data-vcs-page="next">Older changesets</a>
                     }
                 </nav>
                 @if (snapshot.History.HasMore && !Model.CanViewNext)

@@ -82,6 +82,10 @@ else
             @if (Model.ConflictId is not null) { <a asp-page="/Soaks" asp-route-id="@Model.ConflictId">View run</a> }
         </div>
     }
+    @if (Model.RequestedBuildUnavailable)
+    {
+        <p class="alert alert-warning" role="status">The requested build is unavailable for this test. <a asp-page="/Builds">Open Builds</a></p>
+    }
     <div class="soak-index-grid">
     <section class="vcs-card soak-launch"><h2>New run</h2>
     @if (!Model.CanOperate)
@@ -99,6 +103,7 @@ else
             <input type="hidden" asp-for="RequestKey" />
             <label class="form-label" asp-for="BuildId">Approved Windows build</label>
             <select class="form-select mb-3" asp-for="BuildId" required>
+                @if (Model.RequestedBuildUnavailable) { <option value="" selected>Choose an eligible build</option> }
                 @foreach (var build in Model.Builds) { <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · @build.Id</option> }
             </select>
             <div class="row g-3">
@@ -108,7 +113,7 @@ else
             </div>
             <label class="soak-render-option"><input asp-for="RenderGraphics" /> Enable rendering for GPU measurements</label>
             <p class="soak-field-note">Headless runs measure CPU, memory and game ping. Rendering also exercises the GPU when Windows exposes per-player counters.</p>
-            <details class="my-3"><summary>Scenario and limits</summary>
+            <details class="my-3"><summary>Advanced scenario and thresholds</summary>
                 <p>Each arena player moves, turns and fires. New runs sample once per second. More than 30 seconds of stalled activity, unexpected departures or Unity errors fail the run.</p>
                 <div class="row g-3">
                     <div class="col-sm-4"><label class="form-label" asp-for="MemoryGrowthMiB">Memory growth after warmup (MiB)</label><input class="form-control" type="number" asp-for="MemoryGrowthMiB" min="0" step="any" required /></div>

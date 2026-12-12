@@ -25,8 +25,15 @@ public static class StreamingEndpoints
         app.MapGet("/api/streaming/state", async (HttpContext context, StreamingSupervisor supervisor, ApplicationDbContext db) =>
         {
             if (!BrowserRequest(context)) return Results.StatusCode(403);
-            var rows = await db.UnityBuilds.AsNoTracking().Where(b => b.State == "Succeeded")
-                .OrderByDescending(b => b.FinishedAt).Take(50).ToArrayAsync(context.RequestAborted);
+            var candidates = db.UnityBuilds.AsNoTracking().Where(b => b.State == "Succeeded");
+            var rows = await candidates
+                .OrderByDescending(b => b.FinishedAt).ThenBy(b => b.Id).Take(50).ToListAsync(context.RequestAborted);
+            var requestedId = context.Request.Query["buildId"].ToString();
+            if (requestedId.Length is > 0 and <= 128 && rows.All(b => b.Id != requestedId))
+            {
+                var requested = await candidates.SingleOrDefaultAsync(b => b.Id == requestedId, context.RequestAborted);
+                if (requested is not null) rows.Add(requested);
+            }
             var builds = rows.Select(build =>
             {
                 var reason = StreamingArtifactValidator.CapabilityReason(build);

@@ -25,6 +25,7 @@
     const antiForgeryToken = document.querySelector('#streaming-antiforgery input[name="__RequestVerificationToken"]')?.value ?? "";
     const tiles = new Map();
     let state = { builds: [], sessions: [] };
+    let preferredBuild = new URLSearchParams(window.location.search).get("buildId") || "";
     let networkLatency = null;
     let latencyGroupId = null;
     let latencyInputGroupId = null;
@@ -247,7 +248,7 @@
     }
 
     function populateBuilds(builds) {
-        const selected = ui.build.value;
+        const selected = preferredBuild;
         ui.build.replaceChildren();
         const placeholder = document.createElement("option");
         placeholder.value = "";
@@ -499,6 +500,19 @@
         const steamReady = !steam || steamEnvironmentsLoaded && steamEnvironments.available &&
             availableBoxes >= requiredBoxes && chosenBoxes.length === requiredBoxes;
         ui.start.disabled = busy || active || !ui.build.value || !steamReady;
+        let reason = "";
+        if (active) reason = "Stop the current session before starting another.";
+        else if (busy) reason = "A session operation is in progress.";
+        else if (!appliedRefresh) reason = "Loading successful builds…";
+        else if (!ui.build.value && preferredBuild) {
+            const requested = state.builds.find(build => String(buildId(build)) === preferredBuild);
+            reason = "The requested build is unavailable for streaming." + (requested?.reason ? " " + requested.reason : "");
+        } else if (!state.builds.length) reason = "No successful builds are available.";
+        else if (!state.builds.some(build => build.streamingCapable !== false)) reason = "None of the listed builds can stream.";
+        else if (!ui.build.value) reason = "Choose a stream-capable build.";
+        else if (!steamReady) reason = ui.steamSandboxNote.textContent || "Choose one available Sandboxie box per Steam client.";
+        $("streaming-start-reason").textContent = reason;
+        $("streaming-open-builds").hidden = !!ui.build.value || active || busy;
         for (const field of [ui.build, ui.width, ui.height, ui.diagnostics, ui.instanceCount, ui.profile]) field.disabled = busy || active;
         for (const checkbox of ui.steamSandboxOptions.querySelectorAll("input[type=checkbox]")) checkbox.disabled = busy || active ||
             (steam && (!steamEnvironmentsLoaded || !steamEnvironments.available || checkbox.dataset.available === "false" ||
@@ -529,6 +543,7 @@
     }
 
     function applySessions(records) {
+        const hadActiveSession = [...tiles.values()].some(tile => activeSession(tile.record));
         const wanted = new Set(records.map(record => record.instanceId));
         for (const [id, tile] of tiles) {
             const replacement = records.find(record => record.instanceId === id);
@@ -548,14 +563,15 @@
             } else tile.update(record);
         }
         if (!tiles.has(focusedInstanceId)) focusedInstanceId = tiles.keys().next().value || null;
-        if ([...tiles.values()].some(tile => activeSession(tile.record)) && ui.setup) ui.setup.open = false;
+        if (!hadActiveSession && [...tiles.values()].some(tile => activeSession(tile.record)) && ui.setup) ui.setup.open = false;
         syncButtons();
     }
 
     async function refreshState() {
         const request = ++refreshRequest;
         const latencyGenerationAtRequest = latencyRequestGeneration;
-        const response = await getJson(API + "/state");
+        const query = preferredBuild ? "?buildId=" + encodeURIComponent(preferredBuild) : "";
+        const response = await getJson(API + "/state" + query);
         if (pageClosed || request < appliedRefresh) return;
         appliedRefresh = request;
         const sessions = normalizeSessions(response);
@@ -725,7 +741,10 @@
         ui.latencyReset.addEventListener("click", () => { void setNetworkLatency(false); });
         ui.connect.addEventListener("click", () => connectViewers().catch(error => showAlert(summarizeError(error))));
         ui.stop.addEventListener("click", stopSession);
-        ui.build.addEventListener("change", updateBuildNote);
+        ui.build.addEventListener("change", () => {
+            preferredBuild = ui.build.value;
+            updateBuildNote();
+        });
         ui.profile.addEventListener("change", () => {
             if (ui.profile.value === "single") ui.instanceCount.value = "1";
             else if (Number(ui.instanceCount.value) < 2) ui.instanceCount.value = "2";

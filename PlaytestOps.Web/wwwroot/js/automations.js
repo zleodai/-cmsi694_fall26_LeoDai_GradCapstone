@@ -2,7 +2,7 @@
     "use strict";
 
     const root = document.getElementById("automations");
-    if (!root) return;
+    if (!root || root.dataset.local !== "true") return;
 
     const element = (name) => document.getElementById(`automation-${name}`);
     const kinds = {
@@ -217,8 +217,8 @@
         element("editor-title").textContent = rule ? "Edit rule" : "New rule";
         element("name").value = rule?.name ?? "";
         element("enabled").checked = rule?.enabled ?? true;
-        setOptions(element("binding"), bindings.map(({ id, projectId, repository }) =>
-            [id, `${projectId} · ${repository} (${id})`]), rule?.bindingId);
+        setOptions(element("binding"), bindings.map(({ id, repository }) =>
+            [id, `${id} · ${repository}`]), rule?.bindingId);
         updateBranches(rule?.branch);
         element("editor-steps").replaceChildren();
         for (const step of rule?.steps ?? [{ kind: "EditMode" }]) addStep(step);
@@ -306,10 +306,13 @@
             setText(row.name, rule.name);
             setText(row.state, rule.enabled ? "Enabled" : "Disabled");
             const cursor = rule.cursor == null ? "" : ` · Last detected changeset ${rule.cursor}`;
-            setText(row.meta, `${binding?.repository ?? rule.bindingId} · ${rule.branch}${cursor}`);
+            setText(row.meta, `Watched branch: ${rule.branch} · Test runner: ${rule.bindingId}${cursor}`);
             setText(row.steps, rule.steps.map((step) =>
                 step.target ? `${kinds[step.kind] ?? step.kind} to ${step.target}` : kinds[step.kind] ?? step.kind).join(" → "));
-            setText(row.error, rule.scanError ?? "");
+            setText(row.error, [
+                !binding ? "Restore this test runner in the dashboard host configuration to edit the rule." : "",
+                rule.scanError
+            ].filter(Boolean).join(" "));
             if (row.edit) {
                 row.edit.disabled = !binding;
                 row.edit.setAttribute("aria-label", `Edit rule ${rule.name}`);
@@ -456,17 +459,29 @@
         try {
             const dashboard = await request();
             bindings = dashboard.bindings;
+            const hasRunner = bindings.some(({ branches }) => branches.length > 0);
             if (editor) {
-                const hasBranch = bindings.some(({ branches }) => branches.length > 0);
-                element("new").disabled = !hasBranch;
-                element("no-bindings").hidden = hasBranch;
+                element("new").hidden = !hasRunner;
+                element("no-bindings").hidden = hasRunner;
             }
+            setText(element("no-rules"), hasRunner ? "No branch rules yet." : "No branch rules are saved.");
+            element("rule-help").hidden = !editor || !hasRunner || dashboard.rules.length > 0;
             renderRules(dashboard.rules);
+            const hasActiveRule = dashboard.rules.some((rule) =>
+                rule.enabled && bindings.some((runner) => runner.id === rule.bindingId));
+            let emptyHistory = "No runs yet. Set up a test runner to create your first rule.";
+            if (hasActiveRule) {
+                emptyHistory = "No runs yet. Check in a new changeset on a watched branch to start a run.";
+            } else if (hasRunner) {
+                emptyHistory = "No runs yet. Save an enabled branch rule to start watching for changesets.";
+            }
+            setText(element("no-runs"), emptyHistory);
             renderRuns(dashboard.runs);
+            element("run-help").hidden = dashboard.runs.length === 0;
             setText(element("connection"), "");
-            await Promise.all([...runRows].map(([id, row]) => loadRun(id, row)));
+            for (const [id, row] of runRows) void loadRun(id, row);
         } catch (failure) {
-            setText(element("connection"), `Unable to refresh automations. ${failure.message} Retrying…`);
+            setText(element("connection"), `Automations are unavailable right now. ${failure.message} Retrying…`);
         } finally {
             refreshing = false;
         }

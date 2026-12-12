@@ -41,6 +41,8 @@
 .soak-result[data-state="Failed"] { color: var(--error-text); background: var(--error-background); }
 .soak-result[data-state="Inconclusive"] { color: var(--warning-text); background: var(--warning-background); }
 .soak-workspace .vcs-card { margin: 0; }
+.soak-workspace .vcs-card, .soak-index-grid .vcs-card { min-width: 0; }
+.soak-workspace .vcs-table-wrap { overflow-x: auto; }
 .soak-players { grid-area: players; }
 .soak-findings { grid-area: findings; }
 .soak-events { grid-area: events; }

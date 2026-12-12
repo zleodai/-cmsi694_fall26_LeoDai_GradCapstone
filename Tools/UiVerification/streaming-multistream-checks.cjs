@@ -232,7 +232,7 @@ async function setup(options = {}) {
         querySelector: selector => document.body.querySelector(selector), querySelectorAll: selector => document.body.querySelectorAll(selector),
         exitPointerLock() { document.pointerLockElement = null; document.emit("pointerlockchange"); } });
     document.documentElement = document.body;
-    for (const name of ["alert", "build", "build-note", "width", "height", "diagnostics", "instance-count", "profile-field", "profile",
+    for (const name of ["alert", "build", "build-note", "start-reason", "open-builds", "width", "height", "diagnostics", "instance-count", "profile-field", "profile",
         "steam-sandboxes", "steam-sandbox-options", "steam-sandbox-note", "start", "refresh", "connect", "stop",
         "session-summary", "tiles", "no-streams", "setup", "empty", "control-status", "manual-takeover", "log", "diagnostics-help",
         "latency", "latency-min", "latency-max", "latency-apply", "latency-reset", "latency-status", "latency-applied", "latency-summary", "latency-links"]) {
@@ -272,10 +272,10 @@ async function setup(options = {}) {
     }
     function timer(callback, delay, repeat) { const id = nextId++; const milliseconds = Math.max(1, Number(delay) || 0); timers.set(id, { callback, delay: milliseconds, due: now + milliseconds, repeat }); return id; }
     const sandbox = new Target(); sandbox.reportError = error => errors.push(error);
-    Object.assign(sandbox, { document, console, URL, Uint8Array, Uint32Array, Uint8ClampedArray, HTMLElement: Node, HTMLVideoElement: Node,
+    Object.assign(sandbox, { document, console, URL, URLSearchParams, Uint8Array, Uint32Array, Uint8ClampedArray, HTMLElement: Node, HTMLVideoElement: Node,
         performance: { now: () => now },
         crypto: { getRandomValues(array) { for (let index = 0; index < array.length; index++) { random ^= random << 13; random ^= random >>> 17; random ^= random << 5; array[index] = random >>> 0; } return array; } },
-        location: { hostname: "localhost", origin: "http://localhost:5286", protocol: "http:", href: "http://localhost:5286/Streaming" },
+        location: { search: options.search || "", hostname: "localhost", origin: "http://localhost:5286", protocol: "http:", href: "http://localhost:5286/Streaming" },
         HTMLMediaElement: { HAVE_CURRENT_DATA: 2 }, WebSocket: Socket, RTCPeerConnection: Peer,
         MediaStream: class { constructor(tracks) { this.tracks = tracks; } getTracks() { return this.tracks; } },
         PlaytestOpsTime: { formatUtc: value => value, formatTimeUtc: value => value },
@@ -306,7 +306,7 @@ async function setup(options = {}) {
                 body = { networkLatency: nextState.networkLatency };
             }
             else if (url.endsWith("/steam-environments")) body = nextSteamEnvironments;
-            else if (url.endsWith("/state")) body = nextState;
+            else if (new URL(url, sandbox.location.origin).pathname === "/api/streaming/state") body = nextState;
             else throw new Error(`Unexpected fixture fetch ${init.method || "GET"} ${url}`);
             return { ok: true, status: 200, async text() { return JSON.stringify(body); } };
         } });
@@ -389,6 +389,19 @@ async function setup(options = {}) {
 }
 
 async function main() {
+    {
+        const builds = ["latest", "older"].map(buildId => ({ buildId, streamingCapable: true }));
+        const h = await setup({ state: { builds, sessions: [] }, search: "?buildId=older" });
+        check(h.node("build").value === "older" && !h.node("start").disabled, "requested eligible build is ready without starting");
+        h.node("build").value = "latest";
+        h.node("build").emit("change");
+        await h.refresh([]);
+        check(h.node("build").value === "latest" && h.requests.some(r => r.url.endsWith("/state?buildId=latest")), "manual selection survives polling");
+        check(!h.requests.some(r => r.url.endsWith("/start")), "selection and polling never start a session");
+        const missing = await setup({ state: { builds, sessions: [] }, search: "?buildId=missing" });
+        check(!missing.node("build").value && missing.node("start").disabled && missing.node("start-reason").textContent.includes("requested build"), "unavailable build shows its reason and requires a new selection");
+    }
+
     const sent = (viewer, type) => viewer.socket.sent.filter(packet => packet.type === type);
     const controlled = h => [...h.api.tiles.values()].filter(tile => tile.controlActive);
     async function group(count = 3, fields = {}) {

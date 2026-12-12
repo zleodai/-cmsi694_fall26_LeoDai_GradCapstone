@@ -1,8 +1,18 @@
-PlaytestOps Repo
+# PlaytestOps
 
-Author: Leo Dai
-Class: CMSI 694
-Semester: Fall 2026
+Run Unity tests, build Windows players, and inspect multiplayer sessions from a local dashboard.
+
+## Start here
+
+On Windows with the .NET 10 SDK installed, open PowerShell in this repository and run:
+
+```powershell
+.\Start-PlaytestOps.ps1 -Foreground
+```
+
+Open [the local dashboard](http://localhost:5286). Press **Ctrl+C** in the same terminal to stop it. For your first test, install the Editor package from this checkout, pair Unity through **Editors**, then open **Tests**.
+
+[Dashboard usage guide](docs/dashboard-guide.md) · [Branch automation setup](docs/branch-automation.md)
 
 ## Connected Unity dashboard
 

@@ -1,3 +1,19 @@
+#automations [hidden] { display: none; }
+.automation-setup { margin-top: 16px; min-width: 0; }
+.automation-setup h2 { font-size: 1.25rem; }
+.automation-setup p, .automation-setup li { overflow-wrap: anywhere; }
+.automation-setup li + li { margin-top: .5rem; }
+.automation-setup summary { cursor: pointer; color: var(--link); }
+.automation-setup details p { margin: .65rem 0; }
+.automation-setup pre {
+    max-width: 100%;
+    overflow: auto;
+    padding: .75rem;
+    background: var(--surface-raised);
+    color: var(--text);
+}
+.automation-heading strong, .automation-links a { overflow-wrap: anywhere; }
+
 .automation-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);

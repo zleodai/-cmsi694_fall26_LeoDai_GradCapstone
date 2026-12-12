@@ -33,19 +33,25 @@ public sealed class CompareRunsModel(SoakComparisonReader reader, ILogger<Compar
             if (ProjectId is null && (CandidateId ?? BaselineId) is { } linkedRun)
             {
                 ProjectId = await reader.ProjectOfAsync(linkedRun, ct);
-                if (ProjectId is null) { Error = "The requested run has no finished soak measurements."; return; }
+                if (ProjectId is null)
+                {
+                    Error = "The linked run is unavailable for comparison. Choose a finished soak with recorded measurements.";
+                    return;
+                }
             }
             ProjectId ??= Projects.FirstOrDefault()?.Id;
             if (ProjectId is null) return;
             Runs = await reader.RunsAsync(ProjectId, ct);
-            if (Runs.Count == 0) { Error = "This project has no finished soak runs with measurements."; return; }
+            if (Runs.Count == 0)
+            {
+                Error = "No finished soaks with recorded measurements are available for the requested project.";
+                return;
+            }
             var baseline = Runs.FirstOrDefault(r => r.Id == BaselineId);
             var candidate = Runs.FirstOrDefault(r => r.Id == CandidateId);
             if ((BaselineId is not null && baseline is null) || (CandidateId is not null && candidate is null))
             {
-                Error = "Both runs must belong to the selected project and have finished with recorded samples.";
-                Candidates = Runs;
-                return;
+                Error = "One or both linked runs are unavailable for the selected project. Choose from the finished soaks with recorded measurements below.";
             }
             var scenario = (baseline ?? candidate ?? Runs[0]).Scenario;
             SavedBaselineId = await reader.SavedBaselineAsync(ProjectId, scenario, ct);
@@ -60,7 +66,7 @@ public sealed class CompareRunsModel(SoakComparisonReader reader, ILogger<Compar
                 Runs.Where(r => r.Id != baseline.Id && r.Scenario == baseline.Scenario).ToArray();
             if (baseline is not null) Baseline = await reader.CardAsync(baseline.Id, ct);
             if (candidate is not null) Candidate = await reader.CardAsync(candidate.Id, ct);
-            if (Baseline is null || Candidate is null) return;
+            if (Error is not null || Baseline is null || Candidate is null) return;
             if (BuildComparison.Incompatibility(Baseline.Profile, Candidate.Profile) is { } reason)
             {
                 Error = reason;
