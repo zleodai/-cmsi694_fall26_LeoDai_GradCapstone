@@ -50,6 +50,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
 
         // Unity Test Framework exits on completion. -quit could terminate Play Mode early.
         using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
+        if (step.Kind == "EditMode" && filter == PipelineReleaseTools.SceneChecks)
+            await PipelineReleaseTools.InstallSceneChecksAsync(isolated, ct);
         var exitCode = await RunUnityAsync(context.Binding with { Workspace = isolated.ProjectPath }, logPath,
             ["-runTests", "-testPlatform", step.Kind.ToLowerInvariant(), "-testFilter", filter, "-testResults", xmlPath], ct);
         if (!File.Exists(xmlPath))
@@ -114,6 +116,7 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (Directory.Exists(output) || File.Exists(output) || File.Exists(logPath))
             return new(false, "This step already has build output or evidence. A new run is required.");
         using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
+        await PipelineReleaseTools.EnsureBuildDriverAsync(isolated, ct);
         var isolatedOutput = Path.Combine(isolated.ProjectPath, "Builds", "PlaytestOps", buildId);
         var isolatedManifest = Path.Combine(isolatedOutput, "build-manifest.json");
         var requestedAt = DateTime.UtcNow;

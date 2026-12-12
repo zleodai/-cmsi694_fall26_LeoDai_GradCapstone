@@ -46,6 +46,14 @@ The initial cursor begins at the branch head when you first enable a rule. An ex
 
 A promotion uses the tested source revision and the destination revision the run observed. A verified equivalent merge already at the destination satisfies the step. An independent destination change blocks it. If publication times out, the runner checks UVCS for the merge link and matching contents. The run stays **Running** while that check is unavailable, and recovery checks the existing operation without issuing a second merge.
 
+## Release checks with manual promotion
+
+For a team that merges changes by hand, configure **Edit Mode** followed by **Build** on Staging. A separate **Build** rule on Production can verify the revision that actually arrived. Each rule starts at its current branch head and reacts to subsequent check-ins. A passing build publishes a Windows player and a report. Moving changes between branches requires an explicit **Promote** step or a manual merge.
+
+On Unity 6 projects with the Unity Test Framework, use the Edit Mode filter `PlaytestOps.ReleaseChecks.PlayerBuildScenes` to run the dashboard's two scene checks. They verify that enabled build scenes resolve to distinct assets and that the first scene opens with an active root. For gameplay behavior, add another test step using the project's own NUnit filter.
+
+These two scene checks run from an Editor-only test assembly placed in a temporary copy of the verified changeset. When a project has no PlaytestOps Editor package, the build runner supplies its bundled Editor-only build driver in that copy. Projects that specify their own package version use that version. The bound workspace remains available for source verification and published builds.
+
 ## Verify a completed qualification
 
 From the repository root, run the read-only verifier below against the dashboard and the same UVCS repository. Supply the two completed pipeline run IDs and a new output filename. For different branch names or load targets, see `--help`.

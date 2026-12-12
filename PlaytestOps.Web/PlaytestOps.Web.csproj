@@ -17,4 +17,10 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.12" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="../UnityPackages/com.playtestops.editor/package.json" WithCulture="false" LogicalName="PipelineEditor/package.json" />
+    <EmbeddedResource Include="../UnityPackages/com.playtestops.editor/Editor/**/*" WithCulture="false" LogicalName="PipelineEditor/Editor/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Pipelines/ReleaseChecks/*.txt" WithCulture="false" LogicalName="PipelineChecks/%(Filename)" />
+  </ItemGroup>
+
 </Project>
