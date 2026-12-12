@@ -1,6 +1,21 @@
 using System.Diagnostics;
 using PlaytestOps.Web.Pipelines;
 
+VerifyRepositorySpecs();
+if (args is ["--repository-specs"]) return;
+if (args is ["--inspect", var workspace, var repository, var branchName])
+{
+    // This path only queries the bound branch and checks the current local tree.
+    // It cannot switch, undo, check in, or promote anything in the supplied workspace.
+    var readBinding = new PipelineBinding("inspection", "inspection", repository, workspace, "", [branchName]);
+    var client = new UvcsPipelineSource();
+    var canonical = await UvcsPipelineSource.ResolveBinding(readBinding, branchName, CancellationToken.None);
+    var head = await client.HeadAsync(canonical, branchName, CancellationToken.None);
+    var current = await UvcsPipelineSource.VerifyCurrentWorkspace(canonical, CancellationToken.None);
+    Check(current.Revision == head, $"verified pinned tree for {canonical.Repository} {branchName} cs:{head}, " +
+        $"{current.Inputs.Count(input => input.ContentHash != null)} files");
+    return;
+}
 if (args is not [var fixtureRoot] || !Path.IsPathFullyQualified(fixtureRoot) || Directory.Exists(fixtureRoot))
     throw new ArgumentException("Pass a new, absolute output directory for this disposable localhost UVCS qualification.");
 Directory.CreateDirectory(fixtureRoot);
@@ -162,6 +177,27 @@ static void Check(bool ok, string message)
 {
     if (!ok) throw new InvalidOperationException(message);
     Console.WriteLine("PASS " + message);
+}
+
+static void VerifyRepositorySpecs()
+{
+    string[] valid = ["Project@localhost:8084", "Group/Production Game@studio@unity", "Unit/Subgroup/Repo@123@cloud"];
+    string[] invalid = ["/Group/Repo@s", "Group//Repo@s", "Group/../Repo@s", "Group/Repo/@s", "Group\\Repo@s",
+        "Group/'quoted'@s", "Group/Repo#cs:5@s", "Group/Repo@s\nother", "Group/Repo@s/foreign"];
+    Check(valid.All(UvcsPipelineSource.ValidRepository) && invalid.All(spec => !UvcsPipelineSource.ValidRepository(spec)),
+        "grouped and legacy repository specs preserve UVCS query boundaries");
+    const string name = "Group/Production Game";
+    const string row = "Group/Production Game\tstudio@unity\ta2a6b5a4-308d-40ae-80e0-f477f5fdd7b6";
+    Check(UvcsPipelineSource.ResolveCloudRepository(name, row) == name + "@studio@unity",
+        "native numeric Cloud alias resolves to the exact named repository");
+    foreach (string listing in new[] { row.Replace("Group/", "Foreign/"), row + "\n" + row, row.Replace("studio@unity", "other/server"),
+        row.Replace("a2a6b5a4-308d-40ae-80e0-f477f5fdd7b6", "unknown") })
+    {
+        try { UvcsPipelineSource.ResolveCloudRepository(name, listing); }
+        catch (InvalidOperationException) { continue; }
+        throw new InvalidOperationException("Ambiguous or different Cloud repository identity was accepted.");
+    }
+    Console.WriteLine("PASS absent, ambiguous and malformed repository attestations rejected");
 }
 
 static async Task Reject(Func<Task> operation, string reason)
