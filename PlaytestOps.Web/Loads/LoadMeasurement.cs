@@ -107,6 +107,7 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
         double elapsed;
         while (true)
         {
+            var sweepStarted = clock.Elapsed.TotalSeconds - start;
             // Attribute the observation to its capture time, excluding writes to SQLite.
             var (observation, capturedAt) = await ObserveAsync(ct);
             elapsed = capturedAt - start;
@@ -114,8 +115,7 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
             stages[stageIndex] = measurement.Evaluate(elapsed, complete: false) with { MeasurementStartedUtc = startUtc };
             await PersistAsync(ct);
             if (elapsed >= config.HoldSeconds) break;
-            var next = Math.Min(config.HoldSeconds, Math.Floor(elapsed) + 1);
-            var remaining = start + next - clock.Elapsed.TotalSeconds;
+            var remaining = SampleDelaySeconds(sweepStarted, clock.Elapsed.TotalSeconds - start, config.HoldSeconds);
             if (remaining > 0) await Task.Delay((int)Math.Ceiling(remaining * 1000), ct);
         }
 
@@ -125,6 +125,12 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
         if (result.Verdict is "Passed" or "Threshold exceeded") highestSustained = result.Target;
         await PersistAsync(ct);
     }
+
+    // Schedule from the start of this sweep. A slow sweep that crosses a second
+    // boundary must not incur another full second of idle time. Actual capture
+    // timestamps still determine coverage, and missed samples are never backfilled.
+    internal static double SampleDelaySeconds(double started, double finished, int holdSeconds) =>
+        Math.Max(0, Math.Min(holdSeconds, Math.Floor(started) + 1) - finished);
 
     private async Task<(LoadObservation Observation, double CapturedAt)> ObserveAsync(CancellationToken ct)
     {

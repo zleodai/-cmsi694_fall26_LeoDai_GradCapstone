@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using PlaytestOps.RuntimeStreaming;
+using PlaytestOps.Web.Loads;
 using PlaytestOps.Web.Streaming;
 using Xunit;
 
@@ -8,6 +9,18 @@ namespace ReadinessVerification;
 
 public sealed class TelemetryTests
 {
+    [Theory]
+    [InlineData(0.0, 0.12, 0.88)]
+    [InlineData(0.0, 1.057, 0)]
+    [InlineData(1.057, 2.12, 0)]
+    [InlineData(2.12, 2.25, 0.75)]
+    [InlineData(3.0, 6.4, 0)]
+    [InlineData(19.05, 20.04, 0)]
+    public void SamplingDoesNotWaitAnExtraSecondAfterAnOverrun(double started, double finished, double expected)
+    {
+        Assert.Equal(expected, LoadMeasurement.SampleDelaySeconds(started, finished, 20), 6);
+    }
+
     [Fact]
     public async Task RuntimeCoalescesWhileDiskIsBlockedAndRetriesAfterFailure()
     {
