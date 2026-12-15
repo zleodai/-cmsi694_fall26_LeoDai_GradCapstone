@@ -10,7 +10,8 @@ using Microsoft.Data.Sqlite;
 var root = Path.GetFullPath(args[0]);
 var appRoot = args[1];
 var db = Path.Combine(root, "bridge-check-" + Guid.NewGuid().ToString("N") + ".db");
-var address = "http://127.0.0.1:5291";
+var endpoint = new FixtureEndpoint();
+var address = endpoint.Address;
 var logs = new List<string>();
 Process? server = null;
 var checks = 0;
@@ -90,7 +91,7 @@ try
     {
         var connection = new ClientWebSocket();
         connection.Options.SetRequestHeader("Authorization", "Bearer " + token);
-        await connection.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+        await connection.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
         if ((await Receive(connection)).GetProperty("type").GetString() != "session.ready")
             throw new Exception("Editor fixture did not receive its handshake.");
         return connection;
@@ -123,7 +124,7 @@ try
     var otherCredential = JsonDocument.Parse(await otherPair.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;
     var heldCode = await NewCode();
     using var initialSocket = new ClientWebSocket(); var socket = initialSocket; socket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
-    await socket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(socket)).GetProperty("type").GetString() == "session.ready", "authenticated socket receives ready handshake");
     Check((await client.PostAsJsonAsync("/api/editor/pair", new { code = heldCode, projectId = otherProjectId, projectName = "Other project", unityVersion = "6000.6.0f1" })).StatusCode == HttpStatusCode.Conflict,
         "another project cannot pair while an Editor is active");
@@ -222,7 +223,7 @@ try
     await Send(socket, Update(runId, 1, "Running"));
     using var resumedSocket = new ClientWebSocket();
     resumedSocket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
-    await resumedSocket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await resumedSocket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(resumedSocket)).GetProperty("type").GetString() == "session.ready" &&
         Regex.Matches(await client.GetStringAsync("/Editors"), activeEditorHeading).Count == 1,
         "same-session reconnect replaces its old socket without admitting a second Editor");
@@ -371,7 +372,7 @@ try
     // Replace the socket while waiting: an old probe must not authorize execution.
     using var queueSocket = new ClientWebSocket(); queueSocket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
     socket.Abort();
-    await queueSocket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await queueSocket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(queueSocket)).GetProperty("type").GetString() == "session.ready", "reconnection always sends the handshake before queue messages");
     socket = queueSocket;
     var freshProbe = await Receive(socket);

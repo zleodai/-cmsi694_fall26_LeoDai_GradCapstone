@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -20,13 +19,12 @@ var buildDll = Path.Combine(root, "build", "PlaytestOps.Web.dll");
 if (!File.Exists(buildDll)) throw new FileNotFoundException("Build the web app into <temporary-output-directory>/build first.", buildDll);
 Directory.CreateDirectory(root);
 var database = Path.Combine(root, "build-settings-check-" + Guid.NewGuid().ToString("N") + ".db");
-var address = "http://127.0.0.1:5295";
+var endpoint = new FixtureEndpoint();
+var address = endpoint.Address;
 var checks = 0;
 var serverLogs = new List<string>();
 Process? server = null;
 ClientWebSocket? editorSocket = null;
-ClientWebSocket? foreignSocket = null;
-var extraSockets = new List<ClientWebSocket>();
 var inboxes = new Dictionary<ClientWebSocket, MessageInbox>();
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
@@ -78,7 +76,7 @@ async Task<(string SessionId, ClientWebSocket Socket)> Pair(HttpClient client, s
     var sessionId = pairJson.RootElement.GetProperty("sessionId").GetString()!;
     var socket = new ClientWebSocket();
     socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
-    await socket.ConnectAsync(new Uri("ws://127.0.0.1:5295/api/editor/connect"), CancellationToken.None);
+    await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     var ready = await Receive(socket);
     Check(ready.GetProperty("type").GetString() == "session.ready" &&
         ready.GetProperty("sessionId").GetString() == sessionId && ready.GetProperty("projectId").GetString() == projectId,
@@ -189,8 +187,6 @@ async Task RejectMutation(HttpClient client, ClientWebSocket socket, string sess
 void Stop()
 {
     try { editorSocket?.Abort(); editorSocket?.Dispose(); } catch { }
-    try { foreignSocket?.Abort(); foreignSocket?.Dispose(); } catch { }
-    foreach (var socket in extraSockets) { try { socket.Abort(); socket.Dispose(); } catch { } }
     if (server is { HasExited: false }) { server.Kill(true); server.WaitForExit(); }
     server?.Dispose();
     File.WriteAllLines(Path.Combine(root, "build-settings-server.log"), serverLogs);
@@ -198,8 +194,6 @@ void Stop()
 
 try
 {
-    // Fail closed when the documented isolated-fixture port is already occupied.
-    using (var probe = new TcpListener(IPAddress.Loopback, 5295)) probe.Start();
     var start = new ProcessStartInfo("dotnet")
     {
         WorkingDirectory = appRoot, UseShellExecute = false, CreateNoWindow = true,
@@ -222,15 +216,18 @@ try
     { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(40) };
     using var readiness = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
     var ready = false;
-    for (var attempt = 0; attempt < 100; attempt++)
+    var startup = Stopwatch.StartNew();
+    while (startup.Elapsed < TimeSpan.FromSeconds(45))
     {
         if (server.HasExited) throw new Exception("Isolated dashboard exited during startup; see build-settings-server.log.");
         try { using var response = await readiness.GetAsync(address + "/Editors"); if (response.IsSuccessStatusCode) { ready = true; break; } }
         catch (HttpRequestException) { }
+        catch (TaskCanceledException) { } // Individual probe timed out during cold database startup.
         await Task.Delay(100);
     }
-    Check(ready, "isolated dashboard child process starts on 127.0.0.1:5295");
+    Check(ready, "isolated dashboard child process starts on " + address);
 
+    var alternate = await AdditionalEditor.PrepareAsync(client);
     var (sessionId, socket) = await Pair(client, projectId, "Build settings fixture");
     editorSocket = socket;
 
@@ -345,10 +342,7 @@ try
         !attackPage.Html.Contains("<svg onload=SETTINGS-XSS>", StringComparison.Ordinal),
         "Unity-supplied profile, field labels, notes and values are HTML-encoded");
 
-    // Replies with bad correlation IDs or from a different authenticated Editor must not complete a request.
-    var secondProjectId = Guid.NewGuid().ToString("N");
-    var (_, otherSocket) = await Pair(client, secondProjectId, "Foreign build settings fixture");
-    foreignSocket = otherSocket;
+    // Verify the single active Editor owns pending requests across dashboard tabs.
     var pending = client.GetAsync("/BuildSettings?projectId=" + projectId);
     var pendingCommand = await NextCommand(socket, "build.settings.get", projectId);
     var requestId = pendingCommand.GetProperty("requestId").GetString()!;
@@ -359,46 +353,24 @@ try
             "a second same-project settings request reports busy while the first is pending");
         Check(await HasMessageSoon(socket) == false, "same-project request serialization prevents a second Unity dispatch");
     }
-    await Write(otherSocket, Reply(requestId, Snapshot(new string('d', 64))));
+    Check(await alternate.IsBlockedAsync(client), "a second Editor cannot attach while the settings read is pending");
     await Write(socket, Reply(Guid.NewGuid().ToString("N"), Snapshot(new string('d', 64))));
     await Task.Delay(200);
-    Check(!pending.IsCompleted, "foreign-session and wrong-correlation replies cannot satisfy a settings request");
+    Check(!pending.IsCompleted, "wrong correlation ID cannot satisfy a settings request");
     await Write(socket, Reply(requestId, Snapshot(new string('d', 64))));
     using (var response = await pending) Check(response.StatusCode == HttpStatusCode.OK, "only the owning Editor's matching reply completes the settings request");
 
-    // Four project reads may be active globally; the fifth must fail closed without a bridge dispatch.
-    var activeProjects = new List<(string ProjectId, ClientWebSocket Socket)> { (projectId, socket), (secondProjectId, otherSocket) };
-    for (var index = 0; index < 2; index++)
-    {
-        var id = Guid.NewGuid().ToString("N");
-        var (_, additionalSocket) = await Pair(client, id, "Concurrent build settings fixture " + index);
-        extraSockets.Add(additionalSocket);
-        activeProjects.Add((id, additionalSocket));
-    }
-    var activeReads = new List<(ClientWebSocket Socket, Task<HttpResponseMessage> Response, string RequestId)>();
-    foreach (var activeProject in activeProjects)
-    {
-        var response = client.GetAsync("/BuildSettings?projectId=" + activeProject.ProjectId);
-        var command = await NextCommand(activeProject.Socket, "build.settings.get", activeProject.ProjectId);
-        activeReads.Add((activeProject.Socket, response, command.GetProperty("requestId").GetString()!));
-    }
-    var fifthProjectId = Guid.NewGuid().ToString("N");
-    var (_, fifthSocket) = await Pair(client, fifthProjectId, "Over-limit build settings fixture");
-    extraSockets.Add(fifthSocket);
-    using (var overLimitResponse = await client.GetAsync("/BuildSettings?projectId=" + fifthProjectId))
-    {
-        var overLimitBody = await overLimitResponse.Content.ReadAsStringAsync();
-        Check(overLimitResponse.StatusCode == HttpStatusCode.OK && overLimitBody.Contains("already active", StringComparison.OrdinalIgnoreCase),
-            "global settings broker refuses a fifth concurrent project request");
-        Check(await HasMessageSoon(fifthSocket) == false, "global concurrency limit prevents a fifth Unity dispatch");
-    }
-    foreach (var activeRead in activeReads)
-        await Write(activeRead.Socket, Reply(activeRead.RequestId, Snapshot(new string('e', 64))));
-    foreach (var activeRead in activeReads)
-    {
-        using var response = await activeRead.Response;
-        Check(response.StatusCode == HttpStatusCode.OK, "one of four permitted concurrent project snapshots completes");
-    }
+    // The dashboard supports one connected Editor. Even concurrent links to
+    // inactive projects must never redirect a request to the current Editor.
+    var foreignReads = Enumerable.Range(0, 5)
+        .Select(index => index == 0 ? alternate.ProjectId : Guid.NewGuid().ToString("N"))
+        .Select(id => client.GetStringAsync("/BuildSettings?projectId=" + id));
+    var unavailable = await Task.WhenAll(foreignReads);
+    Check(unavailable.All(html => html.Contains("The selected Unity project is disconnected", StringComparison.Ordinal)
+        && !html.Contains("Windows Acceptance", StringComparison.Ordinal)
+        && !html.Contains("name=\"settingId\"", StringComparison.Ordinal)),
+        "concurrent settings reads for unavailable projects never expose an active snapshot");
+    Check(!await HasMessageSoon(socket), "foreign requests cannot dispatch to the connected Editor");
 
     var badSnapshots = new (string Name, FixtureSnapshot Snapshot)[]
     {

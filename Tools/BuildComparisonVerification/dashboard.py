@@ -27,9 +27,14 @@ PROJECT, OTHER_PROJECT, BUILD_A, BUILD_B, OTHER_BUILD, A, B, OTHER_SCENARIO, FOR
 )
 
 
+checks = 0
+
+
 def check(condition, message):
+    global checks
     if not condition:
         raise AssertionError(message)
+    checks += 1
 
 
 @contextmanager
@@ -268,7 +273,7 @@ def main():
                 page = restarted.get(projectId=project, candidateId=run)
                 check(page.selected["baselineId"] == run and "candidateId" not in page.selected,
                       "A different project or scenario lost its saved baseline")
-    print("PASS: measured deltas and coverage, setup warnings, incompatible or unmeasured runs, local save, scoped replacement and restart.")
+    print(f"{checks} comparison dashboard checks passed.")
 
 
 if __name__ == "__main__":

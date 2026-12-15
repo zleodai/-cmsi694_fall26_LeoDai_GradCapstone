@@ -125,7 +125,8 @@ var unicodeRead = reader.Read("Assets/Tests/Utf8Bom.cs", CancellationToken.None)
 Check(unicodeRead.content == unicodeContent && unicodeRead.content[0] == '\uFEFF', "reader preserves UTF8 BOM and multibyte Unicode text exactly");
 Check(unicodeRead.byteLength == unicodeBytes.Length && unicodeRead.sha256 == unicodeHash, "reader BOM and Unicode hash match original saved bytes");
 
-var address = "http://127.0.0.1:5292";
+var endpoint = new FixtureEndpoint(preview ? 5292 : 0);
+var address = endpoint.Address;
 Process? server = null;
 var serverLog = new List<string>();
 ClientWebSocket? socket = null;
@@ -167,13 +168,14 @@ try {
     Check(ready, "isolated source-check server starts");
     var emptyPage = await client.GetStringAsync("/Scripts"); Check(emptyPage.Contains("No Unity Editor connected"), "source page has disconnected empty state");
     using (var badHost = new HttpRequestMessage(HttpMethod.Get, "/Scripts")) { badHost.Headers.Host = "attacker.example"; Check((await client.SendAsync(badHost)).StatusCode == HttpStatusCode.Forbidden, "source browsing rejects non-local Host before disclosure"); }
+    var alternate = await AdditionalEditor.PrepareAsync(client);
     var editorPage = await client.GetStringAsync("/Editors"); var anti = Regex.Match(editorPage, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
     var generated = await client.PostAsync("/Editors?handler=PairingCode", new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = anti }));
     var code = Regex.Match(await generated.Content.ReadAsStringAsync(), "id=\"pairing-code\">([^<]+)").Groups[1].Value;
     var paired = await client.PostAsJsonAsync("/api/editor/pair", new { code, projectId, projectName = "Source preview fixture", unityVersion = "6000.6.0f1" });
     var token = JsonDocument.Parse(await paired.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;
     Check((await client.GetStringAsync("/Scripts")).Contains("No Unity Editor connected"), "paired-only session exposes no source");
-    socket = new ClientWebSocket(); socket.Options.SetRequestHeader("Authorization", "Bearer " + token); await socket.ConnectAsync(new Uri("ws://127.0.0.1:5292/api/editor/connect"), CancellationToken.None); await Receive(socket);
+    socket = new ClientWebSocket(); socket.Options.SetRequestHeader("Authorization", "Bearer " + token); await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None); await Receive(socket);
     var html = await ListPage(); Check(html.Contains("PlayerHealth.cs") && html.Contains("HealthTests.cs") && !html.Contains("bytes@if"), "connected source page renders approved paths without raw Razor labels");
     Check(!html.Contains("hx-trigger=\"every") && !html.Contains("contenteditable"), "source page is read-only with no idle polling");
     html = await ReadPage(); Check(html.Contains("public class PlayerHealth") && html.Contains(hash), "viewer renders source content with SHA256");
@@ -213,23 +215,12 @@ try {
     await Write(socket, ListReply(Guid.NewGuid().ToString("N"))); await Task.Delay(100);
     Check(!waitingPage.IsCompleted, "unknown request ID cannot satisfy pending source request");
     await Write(socket, ListReply(waitingRequest.GetProperty("requestId").GetString()!)); Check((await waitingPage).Contains("PlayerHealth.cs"), "valid correlated response completes pending request");
-    // A second authenticated project must not answer a request owned by this Editor.
-    {
-        var otherProjectId = Guid.NewGuid().ToString("N");
-        var otherGenerated = await client.PostAsync("/Editors?handler=PairingCode", new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = anti }));
-        var otherCode = Regex.Match(await otherGenerated.Content.ReadAsStringAsync(), "id=\"pairing-code\">([^<]+)").Groups[1].Value;
-        var otherPair = await client.PostAsJsonAsync("/api/editor/pair", new { code = otherCode, projectId = otherProjectId, projectName = "Foreign source fixture", unityVersion = "6000.6.0f1" });
-        var otherToken = JsonDocument.Parse(await otherPair.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;
-        using var foreignSocket = new ClientWebSocket(); foreignSocket.Options.SetRequestHeader("Authorization", "Bearer " + otherToken);
-        await foreignSocket.ConnectAsync(new Uri("ws://127.0.0.1:5292/api/editor/connect"), CancellationToken.None); await Receive(foreignSocket);
-        var foreignAttemptPage = client.GetStringAsync("/Scripts?projectId=" + projectId);
-        var ownedRequest = await Receive(socket); var ownedId = ownedRequest.GetProperty("requestId").GetString()!;
-        await Write(foreignSocket, ListReply(ownedId)); await Task.Delay(150);
-        Check(!foreignAttemptPage.IsCompleted, "foreign authenticated session cannot satisfy a known pending request ID");
-        await Write(socket, ListReply(ownedId));
-        Check((await foreignAttemptPage).Contains("PlayerHealth.cs"), "owner response still completes after foreign-session attempt");
-        foreignSocket.Abort();
-    }
+    var ownedPage = client.GetStringAsync("/Scripts?projectId=" + projectId);
+    var ownedRequest = await Receive(socket);
+    Check(await alternate.IsBlockedAsync(client) && !ownedPage.IsCompleted,
+        "a second authenticated project cannot join during a pending source read");
+    await Write(socket, ListReply(ownedRequest.GetProperty("requestId").GetString()!));
+    Check((await ownedPage).Contains("PlayerHealth.cs"), "owner response still completes after a rejected Editor upgrade");
     var parallelOwnerPage = client.GetStringAsync("/Scripts?projectId=" + projectId);
     var parallelRequest = await Receive(socket);
     var parallelRejected = await client.GetStringAsync("/Scripts?projectId=" + projectId);
@@ -253,7 +244,7 @@ try {
     var replacedPage = client.GetStringAsync("/Scripts?projectId=" + projectId);
     var replacedRequest = await Receive(replacedSocket);
     socket = new ClientWebSocket(); socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
-    await socket.ConnectAsync(new Uri("ws://127.0.0.1:5292/api/editor/connect"), CancellationToken.None); await Receive(socket);
+    await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None); await Receive(socket);
     await Write(socket, ListReply(replacedRequest.GetProperty("requestId").GetString()!));
     html = await replacedPage.WaitAsync(TimeSpan.FromSeconds(3));
     Check(!html.Contains("PlayerHealth.cs") && (html.Contains("disconnected") || html.Contains("changed")), "socket replacement promptly cancels old source request without accepting a reply on the new socket");
@@ -263,7 +254,7 @@ try {
     var stalePage = client.GetStringAsync("/Scripts?projectId=" + projectId); await Receive(socket); socket.Abort(); socket.Dispose();
     html = await stalePage; Check(!html.Contains("PlayerHealth.cs"), "disconnect during source request clears response");
     Check(!(await client.GetStringAsync("/Scripts?projectId=" + projectId)).Contains("PlayerHealth.cs"), "disconnected project never serves cached source");
-    socket = new ClientWebSocket(); socket.Options.SetRequestHeader("Authorization", "Bearer " + token); await socket.ConnectAsync(new Uri("ws://127.0.0.1:5292/api/editor/connect"), CancellationToken.None); await Receive(socket);
+    socket = new ClientWebSocket(); socket.Options.SetRequestHeader("Authorization", "Bearer " + token); await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None); await Receive(socket);
     Console.WriteLine($"SOURCE VERIFICATION COMPLETE: {checks} checks passed.");
     if (preview) {
         Console.WriteLine("PREVIEW READY: " + address + "/Scripts?projectId=" + projectId);

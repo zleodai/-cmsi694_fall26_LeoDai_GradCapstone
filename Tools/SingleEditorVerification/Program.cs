@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -172,14 +171,9 @@ try
     RegistryChecks();
     if (!File.Exists(appDll)) throw new FileNotFoundException("Build the web app into <isolated-output-directory>/build first.", appDll);
     Directory.CreateDirectory(output);
-    int port;
-    using (var reservation = new TcpListener(IPAddress.Loopback, 0))
-    {
-        reservation.Start();
-        port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-    }
-    var address = "http://127.0.0.1:" + port;
-    var socketAddress = new Uri("ws://127.0.0.1:" + port + "/api/editor/connect");
+    var endpoint = new FixtureEndpoint();
+    var address = endpoint.Address;
+    var socketAddress = endpoint.EditorSocket;
     var start = new ProcessStartInfo("dotnet")
     {
         WorkingDirectory = appRoot, UseShellExecute = false, CreateNoWindow = true,
@@ -257,6 +251,9 @@ try
     var secondId = Guid.NewGuid().ToString("N");
     var first = await Pair(await Code(), firstId, "Single-editor first project");
     var second = await Pair(await Code(), secondId, "Single-editor second project");
+    // The busy-state UI hides pairing. Issue an unused code while idle, then
+    // exercise the conflict and retry against the same live credential.
+    var pendingCode = await Code();
     var firstSocket = await Connect(first);
     await SendCatalog(firstSocket, "First retained fixture test");
     using (var missingAnti = await OperatorDisconnect(first.SessionId, withAnti: false))
@@ -268,7 +265,8 @@ try
         Check(staleSession.StatusCode == HttpStatusCode.Conflict, "stale dashboard disconnect cannot revoke a different Editor");
     var firstTestId = Scalar("SELECT Id FROM Playtests WHERE UniqueName='First retained fixture test'");
     Scalar("UPDATE Playtests SET Status=3 WHERE Id=" + firstTestId + "; SELECT COUNT(*) FROM Playtests;");
-    var pendingCode = await Code();
+    Check(!(await client.GetStringAsync("/Editors")).Contains("id=\"pair-title\""),
+        "active Editor hides the pairing panel until the operator disconnects");
     using (var blockedPair = await client.PostAsJsonAsync("/api/editor/pair",
         new PairRequest(pendingCode, Guid.NewGuid().ToString("N"), "Blocked project", "6000.6.0f1")))
     {

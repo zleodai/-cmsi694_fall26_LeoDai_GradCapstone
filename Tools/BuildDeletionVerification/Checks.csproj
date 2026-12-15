@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../SingleEditorVerification/FixtureEndpoint.cs" Link="FixtureEndpoint.cs" />
     <ProjectReference Include="../../PlaytestOps.Web/PlaytestOps.Web.csproj" />
   </ItemGroup>
 </Project>
