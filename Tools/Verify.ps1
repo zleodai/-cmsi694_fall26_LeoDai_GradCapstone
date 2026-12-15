@@ -83,8 +83,10 @@ try {
     }
     $env:TEMP = $env:TMP = $work
     Write-Host "Isolated fixture directory: $work"
-    $null = Invoke-VerificationCommand 'solution' dotnet @('build', 'PlaytestOps.slnx', '-c', 'Release', '--nologo')
-    $null = Invoke-VerificationCommand 'readiness' dotnet @('test', 'Tools/ReadinessVerification', '-c', 'Release',
+    # A shared compiler started under this TEMP can keep analyzer DLLs locked
+    # after the last suite exits. Keep our builds local to each invocation.
+    $null = Invoke-VerificationCommand 'solution' dotnet @('build', '--disable-build-servers', 'PlaytestOps.slnx', '-c', 'Release', '--nologo')
+    $null = Invoke-VerificationCommand 'readiness' dotnet @('test', '--disable-build-servers', 'Tools/ReadinessVerification', '-c', 'Release',
         '--no-build', '--results-directory', $work, '--logger', 'trx;LogFileName=readiness.trx')
     [xml]$trx = Get-Content -LiteralPath (Join-Path $work 'readiness.trx') -Raw -Encoding UTF8
     $totals = $trx.TestRun.ResultSummary.Counters
@@ -95,15 +97,15 @@ try {
 
     # Keep this manifest explicit. PipelineUvcsVerification creates real UVCS
     # repositories, and the Unity and live soak runners require an actual game.
-    $null = Invoke-VerificationCommand 'fixture-web' dotnet @('build', 'PlaytestOps.Web', '-c', 'Release',
+    $null = Invoke-VerificationCommand 'fixture-web' dotnet @('build', '--disable-build-servers', 'PlaytestOps.Web', '-c', 'Release',
         '--no-restore', '-o', (Join-Path $work 'build'))
-    $null = Invoke-VerificationCommand 'fixture-player' dotnet @('build', 'Tools/StreamingVerification/PlayerFixture',
+    $null = Invoke-VerificationCommand 'fixture-player' dotnet @('build', '--disable-build-servers', 'Tools/StreamingVerification/PlayerFixture',
         '-c', 'Release', '-o', (Join-Path $work 'player'))
     $player = Join-Path $work 'player\PlayerFixture.exe'
 
     foreach ($name in 'PacificTime', 'BuildComparison', 'SoakReport', 'Performance', 'PipelineRules', 'SandboxieLauncher', 'Streaming') {
         $suite = $name + 'Verification'
-        $arguments = @('run', '--project', "Tools/$suite", '-c', 'Release', '--no-launch-profile')
+        $arguments = @('run', '--disable-build-servers', '--project', "Tools/$suite", '-c', 'Release', '--no-launch-profile')
         if ($name -eq 'Streaming') { $arguments += @('--', '--fixture', $player) }
         Invoke-VerificationSuite $suite dotnet $arguments
     }
@@ -115,7 +117,7 @@ try {
     Set-Content -LiteralPath (Join-Path $web 'appsettings.json') -Encoding UTF8 -Value '{"Logging":{"LogLevel":{"Default":"Warning"}}}'
     foreach ($name in 'Connection', 'Source', 'VersionControl', 'BuildConfiguration', 'BuildExecution', 'BuildDeletion', 'SingleEditor') {
         $suite = $name + 'Verification'
-        Invoke-VerificationSuite $suite dotnet @('run', '--project', "Tools/$suite", '-c', 'Release',
+        Invoke-VerificationSuite $suite dotnet @('run', '--disable-build-servers', '--project', "Tools/$suite", '-c', 'Release',
             '--no-launch-profile', '--', $work, $web)
     }
 
