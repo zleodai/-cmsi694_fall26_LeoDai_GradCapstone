@@ -23,14 +23,14 @@ async (page) => {
     await page.keyboard.up("Space");
     await page.locator("#streaming-video").focus();
     await page.keyboard.down("Space"); await page.waitForFunction(isGreen);
-    await page.getByRole("button",{name:"Refresh state",exact:true}).focus();
+    await page.locator("#streaming-refresh").focus();
     await page.waitForFunction(isRed);
     await page.keyboard.up("Space");
     const afterBlur = await page.evaluate(() => window.playtestopsStreaming);
     await page.locator("#streaming-video").focus();
     await page.keyboard.down("Space"); await page.waitForFunction(isGreen);
     await page.reload();
-    await page.getByRole("button",{name:"Connect viewer",exact:true}).click();
+    await page.locator("#streaming-connect").click();
     await page.waitForFunction(() => window.playtestopsStreaming?.viewer?.dataChannelState === "open");
     await page.waitForFunction(isRed);
     await page.keyboard.up("Space");

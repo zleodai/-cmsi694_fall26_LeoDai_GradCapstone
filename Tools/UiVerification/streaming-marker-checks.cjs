@@ -21,7 +21,8 @@ async function main() {
     await idle.close();
 
     for (const preference of [true, false]) {
-        const h = await setup();
+        const builds = [{ buildId: "test-build", streamingCapable: true }];
+        const h = await setup({ state: { builds, sessions: [] } });
         h.node("diagnostics").checked = preference;
         h.node("diagnostics").emit("change");
         await h.refresh([session("stopped", { state: "Stopped", diagnostics: !preference, runtimeConnected: false })]);
@@ -30,7 +31,7 @@ async function main() {
         h.node("build").value = "test-build";
         h.node("build").emit("change");
         const record = session("started", { diagnostics: preference });
-        h.state({ builds: [], sessions: [record] });
+        h.state({ builds, sessions: [record] });
         h.startReply({ sessions: [record], session: record });
         h.node("start").click(); await settle();
         const request = h.requests.find(item => item.method === "POST" && item.url.endsWith("/start"));

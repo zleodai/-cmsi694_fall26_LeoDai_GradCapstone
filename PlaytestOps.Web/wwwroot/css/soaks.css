@@ -2,7 +2,7 @@
     display: grid;
     gap: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "back" "header" "timeline" "findings" "players" "events";
+    grid-template-areas: "back" "header" "findings" "timeline" "players" "events";
     --soak-memory: #70d8c0;
     --soak-working: #8eb8ff;
     --soak-cpu: #acacff;
@@ -47,6 +47,81 @@
 .soak-findings { grid-area: findings; }
 .soak-events { grid-area: events; }
 .soak-events li { overflow-wrap: anywhere; }
+.performance-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .6rem 1rem;
+    margin-block-end: .6rem;
+}
+.performance-heading :is(h1, h2) { margin: 0; }
+.performance-heading h2 { font-size: 1.22rem; font-weight: 650; }
+.performance-heading > span, .soak-findings .soak-subtle { color: var(--text-muted); font-size: .87rem; }
+.performance-summary, .performance-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: .55rem;
+    margin: .8rem 0;
+    font-variant-numeric: tabular-nums;
+}
+.performance-summary > div {
+    padding: .75rem .9rem;
+    min-width: 0;
+    background: var(--surface-raised);
+    border-radius: var(--radius-sm, .4rem);
+}
+.performance-summary dt, .performance-facts dt, .performance-summary small, .soak-analysis-table small {
+    display: block;
+    font-size: .81rem;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+.performance-summary dd { font-size: clamp(1.12rem, 1.8vw, 1.55rem); font-weight: 660; margin: .16rem 0 0; }
+.performance-facts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: .85rem 1.2rem;
+}
+.performance-facts dd { margin: .1rem 0 0; font-size: .92rem; }
+.performance-note {
+    border-inline-start: 3px solid var(--accent);
+    border-radius: 0 var(--radius-sm, .4rem) var(--radius-sm, .4rem) 0;
+    padding: .7rem .95rem;
+    background: var(--surface-raised);
+    margin: .7rem 0;
+    font-size: .92rem;
+    overflow-wrap: anywhere;
+}
+.performance-note[data-tone="warning"] { border-color: var(--warning-border); background: var(--warning-background); }
+.performance-note[data-tone="error"] { border-color: var(--error-border); background: var(--error-background); }
+.soak-report-head .performance-note, .performance-note a { color: var(--text); }
+.performance-limits { border-top: 1px solid var(--border); padding-top: .85rem; margin-top: .85rem; }
+.performance-limits summary { cursor: pointer; font-size: .93rem; color: var(--link); font-weight: 560; }
+.soak-observations { margin: .85rem 0; padding: 0; list-style: none; max-height: 17rem; overflow-y: auto; }
+.soak-observations li { display: flex; align-items: center; justify-content: space-between; gap: .45rem 1rem; flex-wrap: wrap; }
+.soak-observations li p { margin: .12rem 0 0; }
+.soak-observations li a { font-variant-numeric: tabular-nums; font-weight: 550; }
+.soak-findings .soak-analysis-table, .soak-players .vcs-table { min-width: 46rem; width: 100%; font-variant-numeric: tabular-nums; }
+.soak-findings .soak-analysis-table :is(td, th) { padding: .65rem .6rem; overflow-wrap: normal; }
+.soak-findings .soak-subtle { margin: .8rem 0; }
+.performance-scroll-tip { display: none; }
+@media (max-width: 840px) {
+    .performance-scroll-tip { display: block; margin-bottom: .55rem; font-size: .8rem; color: var(--text-muted); }
+    :is(.soak-analysis-table, .soak-players .vcs-table, .load-stage-table) th:first-child {
+        position: sticky;
+        left: 0;
+        background: var(--surface);
+        box-shadow: 1px 0 var(--border);
+    }
+    :is(.soak-analysis-table, .soak-players .vcs-table, .load-stage-table) thead th:first-child {
+        background: var(--surface-raised);
+    }
+    .soak-findings .soak-analysis-table small { white-space: nowrap; }
+}
+@media (max-width: 640px) {
+    .performance-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .performance-summary > div { padding: .62rem .7rem; }
+}
 .soak-render-option { display: flex; align-items: center; gap: .6rem; margin: 1.1rem 0 .25rem; font-weight: 600; }
 .soak-index-grid { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 1rem; }
 .soak-index-grid .vcs-card { margin: 0; }
@@ -124,6 +199,7 @@
 .soak-chart h3 { margin: 0; font-size: 1rem; font-weight: 650; }
 .soak-chart h3::before { display: inline-block; content: ""; width: .6rem; height: .6rem; margin-right: .45rem; border-radius: 50%; background: var(--chart-color); }
 .soak-chart[data-metric="cpu"] { --chart-color: var(--soak-cpu); }
+.soak-chart[data-metric="inputs"] { --chart-color: var(--accent); }
 .soak-chart[data-metric="memory"] { --chart-color: var(--soak-memory); }
 .soak-chart[data-series="working"] { --chart-color: var(--soak-working); }
 .soak-chart[data-metric="gpu"] { --chart-color: var(--soak-gpu); }

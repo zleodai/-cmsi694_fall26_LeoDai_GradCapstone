@@ -179,23 +179,27 @@ namespace PlaytestOps.Arena
         private void DrawGameplayHud()
         {
             ArenaPlayer player = GetLocalArenaPlayer();
-            DrawPanel(new Rect(22, 22, 330, 136), new Color(0.025f, 0.045f, 0.065f, 0.78f));
+            // The optional input-to-video marker owns the top-left pixels at every resolution.
+            const float panelX = ReferenceWidth - 330f - 22f;
+            const float labelX = panelX + 20f;
+            DrawPanel(new Rect(panelX, 22, 330, 136), new Color(0.025f, 0.045f, 0.065f, 0.78f));
             if (player != null)
             {
-                GUI.Label(new Rect(42, 37, 290, 30), player.PlayerName, subtitleStyle);
-                GUI.Label(new Rect(42, 75, 290, 28), $"HEALTH   {player.Health} / {ArenaPlayer.MaximumHealth}", bodyStyle);
-                GUI.Label(new Rect(42, 111, 290, 28), $"KILLS   {player.Kills}       DEATHS   {player.Deaths}", bodyStyle);
+                GUI.Label(new Rect(labelX, 37, 290, 30), player.PlayerName, subtitleStyle);
+                GUI.Label(new Rect(labelX, 75, 290, 28), $"HEALTH   {player.Health} / {ArenaPlayer.MaximumHealth}", bodyStyle);
+                GUI.Label(new Rect(labelX, 111, 290, 28), $"KILLS   {player.Kills}       DEATHS   {player.Deaths}", bodyStyle);
             }
             else
             {
-                GUI.Label(new Rect(42, 42, 290, 30), "Spawning player…", subtitleStyle);
-                GUI.Label(new Rect(42, 82, 290, 28), "Waiting for your local avatar", smallStyle);
+                GUI.Label(new Rect(labelX, 42, 290, 30), "Spawning player…", subtitleStyle);
+                GUI.Label(new Rect(labelX, 82, 290, 28), "Waiting for your local avatar", smallStyle);
             }
 
             GUI.Label(new Rect(620, 345, 40, 30), "+", titleStyle);
-            GUI.Label(new Rect(420, 650, 440, 28),
-                cursorUnlocked ? "Cursor free — press ESC to lock and aim" : "Press ESC to release the cursor",
-                smallStyle);
+            if (!ArenaStreamingSession.Active)
+                GUI.Label(new Rect(420, 650, 440, 28),
+                    cursorUnlocked ? "Cursor free — press ESC to lock and aim" : "Press ESC to release the cursor",
+                    smallStyle);
 
             if (cursorUnlocked)
             {

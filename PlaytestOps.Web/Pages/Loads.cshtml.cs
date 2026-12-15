@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
+using PlaytestOps.Web.Workloads;
 using Microsoft.EntityFrameworkCore;
 using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Loads;
@@ -12,20 +12,17 @@ namespace PlaytestOps.Web.Pages;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [RequestSizeLimit(16384)]
-public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordinator) : PageModel
+public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordinator) : WorkloadPage("Load")
 {
     private static readonly LoadThresholds DefaultThresholds = new();
 
-    public bool CanOperate => StreamingEndpoints.IsLocalRequest(HttpContext);
     public IReadOnlyList<LoadBuildOption> Builds { get; private set; } = [];
     public IReadOnlyList<LoadHistoryEntry> History { get; private set; } = [];
     public LoadDetails? Details { get; private set; }
-    public string? Error { get; private set; }
     public bool RequestedBuildUnavailable => CanOperate && !string.IsNullOrEmpty(BuildId) && Builds.All(build => build.Id != BuildId);
     public string? ConflictId { get; private set; }
 
     [BindProperty] public string RequestKey { get; set; } = Guid.NewGuid().ToString("N");
-    [BindProperty] public string BuildId { get; set; } = "";
     [BindProperty] public string Targets { get; set; } = "4, 8, 16, 32";
     [BindProperty] public int HoldSeconds { get; set; } = 300;
     [BindProperty] public int SettleSeconds { get; set; } = 60;
@@ -39,6 +36,9 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
     [BindProperty] public int AllowedErrors { get; set; } = DefaultThresholds.AllowedErrors;
     [BindProperty] public int MinimumInputs { get; set; } = DefaultThresholds.MinimumInputs;
     [BindProperty] public int MinimumShots { get; set; } = DefaultThresholds.MinimumShots;
+    [BindProperty] public double MinimumInputsPerSecond { get; set; } = DefaultThresholds.MinimumInputsPerSecond;
+    [BindProperty] public double MinimumAcceptancePercent { get; set; } = DefaultThresholds.MinimumAcceptancePercent;
+    [BindProperty] public int MinimumServerTickRate { get; set; } = DefaultThresholds.MinimumServerTickRate;
 
     public async Task<IActionResult> OnGetAsync(string? id, CancellationToken ct, string? buildId = null)
     {
@@ -101,27 +101,57 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
         return new EmptyResult();
     }
 
+    protected override WorkloadProfile? ReadProfile(string name)
+    {
+        if (!TryParseTargets(Targets, out var targets)) return null;
+        var limits = new LoadThresholds
+        {
+            CpuPercent = CpuPercent,
+            ServerPrivateMiB = ServerPrivateMiB,
+            ClientP95RttMs = ClientP95RttMs,
+            AllowedErrors = AllowedErrors,
+            MinimumInputs = MinimumInputs,
+            MinimumShots = MinimumShots,
+            MinimumInputsPerSecond = MinimumInputsPerSecond,
+            MinimumAcceptancePercent = MinimumAcceptancePercent,
+            MinimumServerTickRate = MinimumServerTickRate
+        };
+        return new(name, targets, Seed, GraphicsEnabled,
+            Load: new(HoldSeconds, SettleSeconds, JoinBatchSize, JoinIntervalSeconds, limits));
+    }
+
+    protected override void ApplyProfile(WorkloadProfile profile)
+    {
+        var options = profile.Load!;
+        Targets = string.Join(", ", profile.Players);
+        Seed = profile.Seed;
+        GraphicsEnabled = profile.GraphicsEnabled;
+        HoldSeconds = options.HoldSeconds;
+        SettleSeconds = options.SettleSeconds;
+        JoinBatchSize = options.JoinBatchSize;
+        JoinIntervalSeconds = options.JoinIntervalSeconds;
+        CpuPercent = options.Thresholds.CpuPercent;
+        ServerPrivateMiB = options.Thresholds.ServerPrivateMiB;
+        ClientP95RttMs = options.Thresholds.ClientP95RttMs;
+        AllowedErrors = options.Thresholds.AllowedErrors;
+        MinimumInputs = options.Thresholds.MinimumInputs;
+        MinimumShots = options.Thresholds.MinimumShots;
+        MinimumInputsPerSecond = options.Thresholds.MinimumInputsPerSecond;
+        MinimumAcceptancePercent = options.Thresholds.MinimumAcceptancePercent;
+        MinimumServerTickRate = options.Thresholds.MinimumServerTickRate;
+    }
+
     public async Task<IActionResult> OnPostStartAsync(CancellationToken ct)
     {
         if (!StreamingEndpoints.BrowserRequest(HttpContext)) return StatusCode(403);
-        if (!ModelState.IsValid || !TryParseTargets(Targets, out var targets))
+        if (!ModelState.IsValid || ReadProfile("Manual") is not { } profile)
         {
             Error = "Enter increasing whole-number player totals separated by commas and check the numeric fields.";
             Response.StatusCode = 400;
         }
         else
         {
-            var limits = new LoadThresholds
-            {
-                CpuPercent = CpuPercent,
-                ServerPrivateMiB = ServerPrivateMiB,
-                ClientP95RttMs = ClientP95RttMs,
-                AllowedErrors = AllowedErrors,
-                MinimumInputs = MinimumInputs,
-                MinimumShots = MinimumShots
-            };
-            var request = new LoadRequest(RequestKey, BuildId, targets, HoldSeconds, SettleSeconds, JoinBatchSize,
-                JoinIntervalSeconds, Seed, limits, GraphicsEnabled);
+            var request = profile.CreateLoad(RequestKey, BuildId);
             var result = await coordinator.RequestAsync(request, $"{Request.Scheme}://{Request.Host}", ct);
             if (result.Error is null) return RedirectToPage(new { id = result.RunId });
             Error = result.Error;
@@ -147,10 +177,11 @@ public sealed class LoadsModel(ApplicationDbContext db, LoadCoordinator coordina
         return RedirectToPage(new { id });
     }
 
-    private async Task LoadIndexAsync(CancellationToken ct)
+    protected override async Task LoadIndexAsync(CancellationToken ct)
     {
         if (CanOperate)
         {
+            await LoadProfilesAsync(db, ct);
             var builds = await db.UnityBuilds.AsNoTracking()
                 .Where(build => build.State == "Succeeded" && build.ActiveTarget == "StandaloneWindows64")
                 .OrderByDescending(build => build.FinishedAt).ThenBy(build => build.Id).ToListAsync(ct);

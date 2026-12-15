@@ -124,7 +124,7 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
                 root.GetProperty("revision").GetString() != build.Revision)
                 throw new InvalidDataException("The manifest does not match the successful build record.");
             JsonElement? player = null, capability = null;
-            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root))
+            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root, output))
             {
                 if (relative == "Player.exe") player = entry;
                 if (relative == StreamingProtocol.CapabilityFile) capability = entry;

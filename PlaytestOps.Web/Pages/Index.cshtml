@@ -7,16 +7,24 @@
 <section class="dashboard-heading" aria-labelledby="dashboard-title">
     <div>
         <h1 id="dashboard-title">Tests</h1>
-        <p class="page-description">Run Edit Mode and Play Mode tests and inspect their results.</p>
+        <p class="page-description">Run Unity checks in Edit Mode or Play Mode and inspect their results.</p>
     </div>
+    <a asp-page="/History" asp-route-kind="test" class="btn btn-outline-secondary">
+        <svg class="action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 119 10 9 9 0 01-7.8-4.5 M3 5v6h6 M12 7v5l3.5 2"/></svg>
+        Test history
+    </a>
 </section>
 
 <p id="refresh-error" class="load-error" role="alert" hidden>Couldn't refresh tests. Check your connection and try again. Any results below may be out of date.</p>
 
-<section id="test-list" aria-label="Connected Editor tests" aria-live="polite" aria-busy="false">
+<section id="test-list" aria-label="Connected Editor tests" aria-busy="false">
     <partial name="_TestList" model="Model.TestList" />
 </section>
 
 @section Styles {
     <link rel="stylesheet" href="~/css/test-workspace.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/copy-value.js" asp-append-version="true"></script>
+    <script src="~/js/test-catalog.js" asp-append-version="true"></script>
 }

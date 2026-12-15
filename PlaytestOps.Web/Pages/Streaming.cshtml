@@ -1,38 +1,71 @@
 @page "/Streaming"
 @model StreamingModel
-@{ ViewData["Title"] = "Live streaming"; }
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@{
+    ViewData["Title"] = "Live streaming";
+    var demoPort = Request.Host.Port == 5287 ? 5288 : 5287;
+    var demo = !string.IsNullOrWhiteSpace(Configuration["PlaytestOps:DemoProject"]);
+}
 
-<div class="streaming-workspace">
-    <section class="dashboard-heading streaming-heading">
-        <div>
-            <h1>Live streaming</h1>
-            <p class="page-description">Watch local players together and choose which one to control.</p>
+<div class="streaming-workspace" id="streaming-workspace" data-active="false" data-demo="@(demo ? "true" : "false")">
+    <header class="dashboard-heading streaming-heading">
+        <div class="streaming-title">
+            <div class="streaming-title-line">
+                <h1>Live streaming</h1>
+                <p id="streaming-session-summary" class="streaming-muted" role="status"></p>
+            </div>
+            <p class="page-description">Run a local build and control each player from your browser.</p>
+            <div class="streaming-player-actions">
+                <p id="streaming-manual-takeover" class="streaming-manual-takeover" role="status" hidden></p>
+                <p id="streaming-control-status" class="streaming-control-status" role="status"></p>
+            </div>
         </div>
-    </section>
+        <div class="streaming-session-actions">
+            <div class="streaming-view-actions" role="group" aria-label="Viewing options">
+                <button id="streaming-focus" class="btn btn-outline-secondary" type="button" aria-pressed="false" title="Enlarge the selected player and keep the others visible">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M19 4h2v6h-2zM19 14h2v6h-2z"/></svg> Focus view
+                </button>
+                <button id="streaming-metrics" class="btn btn-outline-secondary" type="button" aria-pressed="false" title="Show stream, capture and input statistics">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M6 16v-4m6 4V4m6 12V8"/></svg> Metrics
+                </button>
+                <button id="streaming-theater" class="btn btn-outline-secondary" type="button" aria-pressed="false" title="Use the entire dashboard window">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V4h6M15 4h6v5M21 15v5h-6M9 20H3v-5"/></svg> <span id="streaming-theater-text">Theater</span>
+                </button>
+            </div>
+            <button id="streaming-refresh" class="btn btn-outline-secondary" type="button" title="Refresh builds, session and Steam availability">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
+                Refresh
+            </button>
+            <button id="streaming-connect" class="btn btn-primary" type="button" disabled hidden>Connect viewers</button>
+            <button id="streaming-stop" class="btn streaming-stop" type="button" disabled hidden>Stop session</button>
+        </div>
+    </header>
 
     <form id="streaming-antiforgery" method="post" class="visually-hidden" aria-hidden="true">
         @Html.AntiForgeryToken()
     </form>
-
+    <noscript>Enable JavaScript to start a stream and control a player.</noscript>
     <div id="streaming-alert" class="streaming-alert" role="alert" hidden></div>
+    <div id="streaming-ended" class="streaming-ended" role="status" hidden></div>
 
-    <details id="streaming-setup" class="streaming-controls streaming-details" open>
-        <summary>
+    <div class="streaming-launch" id="streaming-setup">
+        <section class="streaming-controls" aria-labelledby="streaming-setup-title">
             <h2 id="streaming-setup-title">Session setup</h2>
-            <span class="streaming-muted">Build, players and capture</span>
-        </summary>
-        <div class="streaming-setup-content">
-            <div class="streaming-form-grid">
-                <div class="streaming-field streaming-build-field">
+            <div class="streaming-field streaming-build-field">
+                <div class="streaming-field-row">
                     <label for="streaming-build">Successful build</label>
-                    <select id="streaming-build" class="form-select" required>
-                        <option value="">Loading successful builds…</option>
-                    </select>
+                    <a id="streaming-open-builds" asp-page="/Builds">Open Builds</a>
                 </div>
+                <select id="streaming-build" class="form-select" required aria-describedby="streaming-build-note">
+                    <option value="">Loading successful builds…</option>
+                </select>
+                <p id="streaming-build-note" class="streaming-field-note"></p>
+            </div>
+            <div class="streaming-form-grid">
                 <div class="streaming-field streaming-instances-field">
                     <label for="streaming-instance-count">Players</label>
                     <select id="streaming-instance-count" class="form-select">
-                        <option value="1">Single</option>
+                        <option value="1">Single player</option>
                         <option value="2">Host + 1 client</option>
                         <option value="3">Host + 2 clients</option>
                         <option value="4">Host + 3 clients</option>
@@ -42,112 +75,128 @@
                     <label for="streaming-profile">Play mode</label>
                     <select id="streaming-profile" class="form-select"></select>
                 </div>
-                <div class="streaming-field streaming-start-field">
-                    <span class="streaming-field-label">Build session</span>
-                    <button id="streaming-start" class="btn btn-primary" type="button" aria-describedby="streaming-start-reason" disabled>Start streams</button>
-                </div>
             </div>
-            <p class="streaming-field-note"><span id="streaming-start-reason" role="status">Loading successful builds…</span> <a id="streaming-open-builds" asp-page="/Builds" hidden>Open Builds</a></p>
-            <p id="streaming-build-note" class="streaming-field-note" aria-live="polite"></p>
             <fieldset id="streaming-steam-sandboxes" class="streaming-steam-sandboxes" hidden>
                 <legend>Sandbox clients</legend>
-                <p class="streaming-footnote">The normal Steam session runs the host. Choose one existing Sandboxie box for each client. This page does not sign in to Steam or change sandbox settings.</p>
+                <p class="streaming-footnote">Your regular Steam account hosts. Select a signed-in Sandboxie box for each client. This page does not sign in to Steam or change sandbox settings.</p>
                 <div id="streaming-steam-sandbox-options" class="streaming-steam-sandbox-options" role="group" aria-label="Available Sandboxie boxes"></div>
                 <p id="streaming-steam-sandbox-note" class="streaming-field-note" role="status"></p>
+                <button id="streaming-check-steam" type="button" class="btn btn-outline-secondary">Check Steam again</button>
             </fieldset>
-            <details class="streaming-capture"><summary>Advanced capture settings</summary>
+            <details id="streaming-capture" class="streaming-details streaming-capture">
+                <summary>Capture settings <span id="streaming-size" class="streaming-muted">1280 × 720</span></summary>
+                <div class="streaming-presets" role="group" aria-label="Capture sizes">
+                    <button type="button" data-capture="960,540">540p</button>
+                    <button type="button" data-capture="1280,720">720p</button>
+                    <button type="button" data-capture="1920,1080">1080p</button>
+                </div>
                 <div class="streaming-form-grid">
                     <div class="streaming-field">
                         <label for="streaming-width">Capture width</label>
-                        <input id="streaming-width" class="form-control" type="number" min="320" max="1920" step="2" value="1280" inputmode="numeric" />
+                        <input id="streaming-width" class="form-control" type="number" min="320" max="1920" step="2" value="1280" inputmode="numeric" required />
                     </div>
                     <div class="streaming-field">
                         <label for="streaming-height">Capture height</label>
-                        <input id="streaming-height" class="form-control" type="number" min="180" max="1080" step="2" value="720" inputmode="numeric" />
+                        <input id="streaming-height" class="form-control" type="number" min="180" max="1080" step="2" value="720" inputmode="numeric" required />
                     </div>
                 </div>
                 <label class="streaming-diagnostics-toggle" for="streaming-diagnostics">
                     <input id="streaming-diagnostics" type="checkbox" aria-describedby="streaming-diagnostics-help" />
                     <span>Show the input-to-video marker in each player</span>
                 </label>
-                <p id="streaming-diagnostics-help" class="streaming-footnote">Enable before starting to measure input-to-video latency. Video fits each panel while retaining its native capture resolution.</p>
+                <p id="streaming-diagnostics-help" class="streaming-footnote">Enable before launch to measure the delay from browser input to a displayed frame.</p>
             </details>
-        </div>
-    </details>
-
-    <section class="streaming-session" aria-labelledby="streaming-session-title">
-        <div class="streaming-section-heading">
-            <div class="streaming-session-heading">
-                <h2 id="streaming-session-title">Live players</h2>
-                <p id="streaming-session-summary" class="streaming-muted" role="status">No active build session.</p>
+            <div class="streaming-launch-actions">
+                <p id="streaming-start-reason" class="streaming-field-note" role="status">Loading successful builds…</p>
+                <a id="streaming-unattended" hidden>View active test</a>
+                <button id="streaming-start" class="btn btn-primary" type="button" aria-describedby="streaming-start-reason" disabled>Start streams</button>
             </div>
-            <div class="streaming-session-actions">
-                <button id="streaming-refresh" class="btn btn-outline-secondary" type="button">Refresh state</button>
-                <button id="streaming-connect" class="btn btn-outline-secondary" type="button" disabled>Connect viewers</button>
-                <button id="streaming-stop" class="btn btn-outline-warning" type="button" disabled>Stop session</button>
+        </section>
+        <section id="streaming-no-streams" class="streaming-preview" aria-labelledby="streaming-preview-title">
+            <div class="streaming-field-row">
+                <h2 id="streaming-preview-title">Layout preview</h2>
+                <span id="streaming-preview-mode" class="streaming-muted"></span>
             </div>
-        </div>
+            <div class="streaming-preview-grid" id="streaming-preview-grid" data-count="1">
+                <div><span id="streaming-first-label">Single player</span></div>
+                <div><span>Client 1</span></div>
+                <div><span>Client 2</span></div>
+                <div><span>Client 3</span></div>
+            </div>
+            <div class="streaming-preview-guide">
+                <p>Click a player to send input. Press <kbd>Esc</kbd> to release control.</p>
+                <p id="streaming-preview-hint" class="streaming-muted">Each view fits the window and keeps its original aspect ratio.</p>
+            </div>
+            <div class="streaming-demo" id="streaming-demo" hidden>
+                <h2>Try the sample arena</h2>
+                <p>From the PlaytestOps folder in PowerShell, open a separate dashboard for the two-player KCP demo.</p>
+                <div class="copy-value">
+                    <code id="streaming-demo-command">.\Start-PlaytestOps.ps1 -Demo -Port @demoPort -OpenBrowser</code>
+                    <button type="button" class="btn btn-outline-secondary" data-copy-id="streaming-demo-command" aria-label="Copy demo command" hidden>Copy</button>
+                </div>
+                <span id="copy-status" class="visually-hidden" role="status"></span>
+                <p class="streaming-muted">For your own game, install the PlaytestOps runtime and create a Windows 64-bit build in <a asp-page="/Builds">Builds</a>.</p>
+            </div>
+        </section>
+    </div>
 
-        <div class="streaming-player-actions">
-            <p id="streaming-control-status" class="streaming-control-status" role="status">Click a player to control it. Press Escape to release control.</p>
-        </div>
-        <p id="streaming-manual-takeover" class="streaming-manual-takeover" role="status" hidden>Manual takeover active — input goes to the selected player.</p>
-
+    <section id="streaming-session" class="streaming-session" aria-label="Live players" hidden>
         <details id="streaming-latency" class="streaming-latency streaming-details" aria-labelledby="streaming-latency-title" hidden>
             <summary>
-                <h3 id="streaming-latency-title">Game network latency (KCP)</h3>
+                <span id="streaming-latency-title">Game network latency (KCP)</span>
                 <span id="streaming-latency-summary" class="streaming-muted">Applied target: Waiting for a ready KCP group.</span>
             </summary>
             <div class="streaming-latency-content">
-                <div class="streaming-latency-heading">
-                    <div>
-                        <p class="streaming-footnote">Each remote client receives the selected added RTT, split between both directions. Measured RTT also includes the existing connection and game timing. The host’s local player has no simulated network latency.</p>
-                    </div>
+                <div class="streaming-latency-editor">
+                    <fieldset class="streaming-latency-settings">
+                        <legend>Added round-trip time (ms)</legend>
+                        <div class="streaming-presets" role="group" aria-label="Added latency presets">
+                            <button type="button" data-delay="25,50">25–50</button>
+                            <button type="button" data-delay="80,120">80–120</button>
+                            <button type="button" data-delay="180,260">180–260</button>
+                        </div>
+                        <div class="streaming-form-grid">
+                            <div class="streaming-field">
+                                <label for="streaming-latency-min">Minimum</label>
+                                <input id="streaming-latency-min" class="form-control" type="number" min="0" max="1000" step="1" value="50" inputmode="numeric" />
+                            </div>
+                            <div class="streaming-field">
+                                <label for="streaming-latency-max">Maximum</label>
+                                <input id="streaming-latency-max" class="form-control" type="number" min="0" max="1000" step="1" value="100" inputmode="numeric" />
+                            </div>
+                        </div>
+                    </fieldset>
                     <div class="streaming-latency-actions">
                         <button id="streaming-latency-apply" class="btn btn-primary" type="button" disabled>Apply</button>
                         <button id="streaming-latency-reset" class="btn btn-outline-secondary" type="button" disabled>Reset</button>
                     </div>
                 </div>
-                <fieldset class="streaming-latency-settings">
-                    <legend>Added game-network RTT (ms)</legend>
-                    <div class="streaming-latency-inputs">
-                        <div class="streaming-field">
-                            <label for="streaming-latency-min">Minimum</label>
-                            <input id="streaming-latency-min" class="form-control" type="number" min="0" max="1000" step="1" value="50" inputmode="numeric" />
-                        </div>
-                        <div class="streaming-field">
-                            <label for="streaming-latency-max">Maximum</label>
-                            <input id="streaming-latency-max" class="form-control" type="number" min="0" max="1000" step="1" value="100" inputmode="numeric" />
-                        </div>
-                    </div>
-                </fieldset>
-                <p id="streaming-latency-status" class="streaming-field-note" role="status" aria-live="polite">No pending update.</p>
-                <p id="streaming-latency-applied" class="streaming-field-note" role="status"><strong>Applied target:</strong> Waiting for a ready local KCP multiplayer session.</p>
-                <div id="streaming-latency-links" class="streaming-latency-links" aria-label="Per-client game-network RTT"></div>
+                <div class="streaming-latency-results">
+                    <p id="streaming-latency-status" class="streaming-field-note" role="status" aria-live="polite"></p>
+                    <p id="streaming-latency-applied" class="streaming-field-note" role="status">Waiting for a ready KCP session.</p>
+                    <div id="streaming-latency-links" class="streaming-latency-links" aria-label="Per-client game-network RTT"></div>
+                    <p class="streaming-footnote">Apply adds delay to each remote client in both directions. Measured game RTT includes normal connection and game timing. The host is unaffected.</p>
+                </div>
             </div>
         </details>
 
-        <div id="streaming-no-streams" class="streaming-no-streams" role="status">
-            <span class="streaming-empty-mark" aria-hidden="true">▶</span>
-            <strong>Your player streams will appear here</strong>
-            <span>Choose a successful build and one to four players, then start the streams.</span>
-        </div>
         <div id="streaming-tiles" class="streaming-tiles" aria-label="Live player streams"></div>
     </section>
 
     <div class="streaming-secondary-panels">
-        <details class="streaming-details streaming-activity">
-            <summary>Session activity</summary>
-            <ol id="streaming-log" class="streaming-log" aria-live="polite">
+        <details class="streaming-details streaming-activity" id="streaming-activity" hidden>
+            <summary>Session activity <span class="streaming-muted" id="streaming-log-label"></span></summary>
+            <ol id="streaming-log" class="streaming-log">
                 <li class="streaming-muted">No session activity yet.</li>
             </ol>
         </details>
         <details class="streaming-details streaming-help">
             <summary>Controls and diagnostics</summary>
             <div class="streaming-help-content">
-                <p>Click a player's panel to control it. The mouse locks automatically when that game requests mouse look; lobbies and menus can keep a free cursor. Press <strong>Escape</strong> to release control and unlock the mouse, then click any panel to resume.</p>
-                <p>Use WASD, arrows, Space and Shift in the controlled video. The browser may request permission for mouse lock. Input is also released on focus loss, a hidden page, pointer-lock exit, disconnection or lease revocation.</p>
-                <p>Input RTT comes from acknowledged data-channel pings. Input-to-video time requires the visible marker and uses this browser's clock. Each stream captures the game framebuffer; no desktop capture or operating-system input is used.</p>
+                <p>Click a player or focus its video and press Enter. The mouse locks only when the game requests mouse look. Press <kbd>Esc</kbd> to release input before switching players. Press <kbd>Esc</kbd> again to leave theater mode.</p>
+                <p>Use WASD, arrows, Space and Shift in the controlled video. Focus view enlarges the selected player. Click another view to switch. If video is disconnected, choose Connect viewers. If another tab owns the viewer, close it first and refresh.</p>
+                <p>Metrics shows video resolution, frame rate and input round-trip time (RTT). Input-to-video latency requires a marker enabled before launch. KCP game latency is a separate measurement.</p>
+                <p>Leaving this page releases input but keeps the players running. Use Stop session to close all players.</p>
             </div>
         </details>
     </div>
@@ -157,6 +206,7 @@
     <link rel="stylesheet" href="~/css/streaming.css" asp-append-version="true" />
 }
 @section Scripts {
+    <script src="~/js/copy-value.js" asp-append-version="true"></script>
     <script src="~/js/streaming-input.js" asp-append-version="true"></script>
     <script src="~/js/streaming.js" asp-append-version="true"></script>
 }

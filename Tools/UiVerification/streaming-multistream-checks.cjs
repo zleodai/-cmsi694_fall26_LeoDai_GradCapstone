@@ -235,6 +235,8 @@ async function setup(options = {}) {
     for (const name of ["alert", "build", "build-note", "start-reason", "open-builds", "width", "height", "diagnostics", "instance-count", "profile-field", "profile",
         "steam-sandboxes", "steam-sandbox-options", "steam-sandbox-note", "start", "refresh", "connect", "stop",
         "session-summary", "tiles", "no-streams", "setup", "empty", "control-status", "manual-takeover", "log", "diagnostics-help",
+        "workspace", "session", "ended", "activity", "log-label", "capture", "size", "preview-grid", "preview-mode", "preview-hint",
+        "first-label", "demo", "focus", "metrics", "theater", "theater-text", "check-steam", "unattended",
         "latency", "latency-min", "latency-max", "latency-apply", "latency-reset", "latency-status", "latency-applied", "latency-summary", "latency-links"]) {
         const node = new Node(["build", "instance-count", "profile"].includes(name) ? "select"
             : ["width", "height", "diagnostics", "latency-min", "latency-max"].includes(name) ? "input"
@@ -253,6 +255,10 @@ async function setup(options = {}) {
     document.getElementById("streaming-latency-min").value = "50";
     document.getElementById("streaming-latency-max").value = "100";
     document.getElementById("streaming-latency").hidden = true;
+    for (const [kind, pair] of [["capture", "960,540"], ["delay", "80,120"]]) {
+        const button = new Node("button");
+        button.dataset[kind] = pair; document.body.append(button);
+    }
 
     class Socket extends Target {
         static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
@@ -400,6 +406,31 @@ async function main() {
         check(!h.requests.some(r => r.url.endsWith("/start")), "selection and polling never start a session");
         const missing = await setup({ state: { builds, sessions: [] }, search: "?buildId=missing" });
         check(!missing.node("build").value && missing.node("start").disabled && missing.node("start-reason").textContent.includes("requested build"), "unavailable build shows its reason and requires a new selection");
+        await h.close();
+        await missing.close();
+    }
+
+    {
+        const builds = [{ buildId: "demo", streamingCapable: true, supportsArenaKcp: true }];
+        const h = await setup({ state: { builds, sessions: [] }, search: "?buildId=demo&players=2" });
+        check(h.node("instance-count").value === "2" && h.node("preview-grid").dataset.count === "2"
+            && !h.requests.some(request => request.method === "POST"), "demo deep link configures two players and waits for an explicit launch");
+        h.node("width").value = "961"; h.node("width").emit("input");
+        check(h.node("start").disabled && /even pixels/.test(h.node("start-reason").textContent), "invalid capture size explains the disabled launch button");
+        h.node("width").value = "960"; h.node("width").emit("input");
+        for (const [launchProfile, page] of [["arena-load-v1", "Loads"], ["arena-soak-v1", "Soaks"]]) {
+            const records = Array.from({ length: 8 }, (_, index) =>
+                session("worker-" + index, { index, launchProfile, groupId: "run/test", exited: index < 6 }));
+            await h.refresh(records);
+            check(!h.api.tiles.size && h.node("start").disabled && h.node("stop").hidden && h.node("connect").hidden,
+                page + " unattended players cannot be controlled or stopped through Streaming");
+            check(!h.node("unattended").hidden && h.node("unattended").href === "/" + page + "?id=run%2Ftest",
+                page + " links to the owner even if the first four players have exited");
+            await h.refresh(records.map(record => ({ ...record, exited: true })));
+            check(h.node("unattended").hidden && !h.node("start").disabled && h.node("width").value === "960",
+                page + " completion unlocks launch without discarding capture settings");
+        }
+        await h.close();
     }
 
     const sent = (viewer, type) => viewer.socket.sent.filter(packet => packet.type === type);
@@ -433,6 +464,25 @@ async function main() {
     await empty.close();
 
     {
+        const { h, a, b } = await group(2);
+        h.node("focus").click(); h.node("theater").click();
+        b.video.focus();
+        const enter = h.key("Enter", true, { key: "Enter", target: b.video });
+        await settle();
+        check(enter.defaultPrevented && !sent(a, "control.request").length && sent(b, "control.request").length === 1
+            && h.node("tiles").dataset.focus === "true", "Enter requests control only on the keyboard-focused player in Focus view");
+        const lease = await h.grant(b);
+        h.key("KeyW");
+        h.document.emit("playtestops:open-jump");
+        await settle();
+        check(!controlled(h).length && !b.tile.input.pressedKeys.size, "opening shared navigation releases input even without pointer lock");
+        await released(h, b, lease.leaseId);
+        h.key("Escape");
+        check(h.node("workspace").dataset.theater === "false", "Escape leaves theater once input is released");
+        await h.close();
+    }
+
+    {
         const latencyState = (groupId, enabled = false, gameReady = true) => ({
             builds: [], sessions: [
                 session("latency-host", { groupId, profile: "arena-kcp", role: "host", index: 0, gameReady }),
@@ -449,6 +499,12 @@ async function main() {
             && /queued 2 packets/.test(h.node("latency-links").textContent)
             && h.metric(h.tile("latency-client"), "rtt") === "—",
             "relay game RTT and queue counters are separate from the existing per-viewer Input RTT metric");
+        check(h.tile("latency-client").node.querySelector(".streaming-game-rtt").textContent === "Game RTT 68 ms"
+            && h.tile("latency-host").node.querySelector(".streaming-game-rtt").hidden,
+            "compact client RTT is matched by instance and never shown for the host");
+        h.node("latency-min").emit("input");
+        check(h.node("latency-status").textContent.includes("Draft only")
+            && !h.requests.some(request => request.method === "POST"), "editing a latency range has no effect before Apply");
 
         h.node("latency-min").value = "1001";
         h.node("latency-apply").click(); await settle();
@@ -780,11 +836,13 @@ async function main() {
     }
 
     for (const instanceCount of [1, 2, 3, 4]) {
-        const h = await setup();
+        const builds = [{ buildId: "test-build", streamingCapable: true, supportsArenaKcp: true }];
+        const h = await setup({ state: { builds, sessions: [] } });
         h.node("build").value = "test-build"; h.node("build").emit("change");
         h.node("instance-count").value = String(instanceCount);
+        h.node("instance-count").emit("change");
         const records = Array.from({ length: instanceCount }, (_, index) => session(`start-${index}`, { index }));
-        h.state({ builds: [], sessions: records }); h.startReply({ sessions: records });
+        h.state({ builds, sessions: records }); h.startReply({ sessions: records });
         h.node("start").click(); await settle();
         const request = h.requests.find(item => item.method === "POST" && item.url.endsWith("/start"));
         const body = request && JSON.parse(request.body);

@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="PlaytestOps.LocalSessions/PlaytestOps.LocalSessions.csproj" />
   <Project Path="PlaytestOps.Web/PlaytestOps.Web.csproj" />
+  <Project Path="Tools/ReadinessVerification/ReadinessVerification.csproj" />
   <Project Path="Tools/SandboxieLauncher/SandboxieLauncher.csproj" />
 </Solution>

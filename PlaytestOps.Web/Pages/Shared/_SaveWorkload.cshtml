@@ -1,0 +1,21 @@
+@model PlaytestOps.Web.Pages.WorkloadPage
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+<input type="hidden" name="ProfileId" value="@Model.ProfileId" />
+<details class="profile-save" open="@(Model.ProfileName != null || Model.Error != null && Model.Profiles.Count == 0)">
+    <summary>Save these settings as a profile</summary>
+    @if (string.IsNullOrWhiteSpace(Configuration["PlaytestOps:DemoProject"]))
+    {
+        <p>Reuse the workload and limits on another build or in a branch rule. Saving does not launch players.</p>
+    }
+    else
+    {
+        <p>Reuse this workload and its limits in the Arena demo. Saving does not launch players.</p>
+    }
+    <div class="profile-picker">
+        <div>
+            <label class="form-label" asp-for="ProfileName">New profile name</label>
+            <input class="form-control" asp-for="ProfileName" maxlength="64" placeholder="e.g. Staging check" />
+        </div>
+        <button class="btn btn-outline-secondary" type="submit" formnovalidate asp-page-handler="SaveProfile">Save profile</button>
+    </div>
+</details>

@@ -4,7 +4,7 @@
 <section class="dashboard-heading" aria-labelledby="editors-title">
     <div>
         <h1 id="editors-title">Unity Editors</h1>
-        <p class="page-description">Connect your Unity project to run its tests, browse scripts and build a Windows player.</p>
+        <p class="page-description">One project connection is shared across all dashboard tabs.</p>
     </div>
     <a class="btn btn-outline-secondary" asp-page="/Editors">Refresh connections</a>
 </section>
@@ -19,7 +19,14 @@
             <p class="editor-eyebrow"><span class="editor-state-dot is-connected" aria-hidden="true"></span> Connected Editor</p>
             <h2 id="connected-title">@connected.ProjectName</h2>
             <p>Unity @connected.UnityVersion</p>
-            <a asp-page="/Index" class="btn btn-primary">View tests</a>
+            <div class="editor-actions">
+                <a asp-page="/Index" class="btn btn-primary">View tests</a>
+                @if (Model.CanPair)
+                {
+                    <a asp-page="/Builds" class="btn btn-outline-secondary">Open builds</a>
+                    <a asp-page="/Scripts" class="text-action">Browse scripts →</a>
+                }
+            </div>
         </div>
         @if (Model.CanPair)
         {
@@ -37,50 +44,79 @@ else
         <h2 id="pair-title">Pair an Editor</h2>
         @if (Model.CanPair)
         {
-            <ol class="pairing-steps">
-                <li>
-                    <h3>Generate a pairing code</h3>
+            <div class="editor-onboarding">
+                <ol class="pairing-steps">
+                    <li>
+                        <h3>Install the Editor package</h3>
+                        <p>Use Unity 6000.6 or later. Open <strong>Window → Package Manager</strong>, choose <strong>+ → Install package from disk</strong> and select the file in your PlaytestOps folder.</p>
+                        <code class="package-path">UnityPackages/com.playtestops.editor/package.json</code>
+                        <p class="form-text">Already installed? Go straight to the PlaytestOps menu.</p>
+                    </li>
+                    <li>
+                        <h3>Open PlaytestOps in Unity</h3>
+                        <p>Choose <strong>Tools → PlaytestOps → Open PlaytestOps</strong>. Enter the dashboard address and a one-time pairing code.</p>
+                    </li>
+                    <li>
+                        <h3>Confirm the connection</h3>
+                        <p>Select <strong>Connect to PlaytestOps</strong> in Unity. Once the project appears here, <a asp-page="/Index">open Tests</a> to see the catalog.</p>
+                    </li>
+                </ol>
+                <div class="pairing-panel">
+                    <h3>Dashboard address</h3>
+                    <div class="copy-value">
+                        <code id="dashboard-address">@(Request.Scheme)://@(Request.Host.Value)</code>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-copy-id="dashboard-address" aria-label="Copy dashboard address" hidden>Copy</button>
+                    </div>
+                    <h3>Pairing code</h3>
                     @if (Model.PairingCode is null)
                     {
+                        <p>Generate a code when the Unity window is ready. Each code works once and expires in five minutes.</p>
                         <form method="post" asp-page-handler="PairingCode">
                             <button type="submit" class="btn btn-primary">Generate pairing code</button>
                         </form>
                     }
                     else
                     {
-                        <div role="status">
-                            <div class="pairing-value">
+                        <div id="pairing-active" data-expires="@Model.ExpiresAt?.ToUnixTimeMilliseconds()"
+                             data-check="@Url.Page("/Editors", "Connection")" data-return="@Url.Page("/Editors")">
+                            <div class="copy-value">
                                 <code class="pairing-code" id="pairing-code">@Model.PairingCode</code>
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-id="pairing-code" aria-label="Copy pairing code" hidden>Copy</button>
                             </div>
-                            <p class="form-text">Use once before @Model.ExpiresAt?.ToString("HH:mm:ss 'UTC'").</p>
+                            <div class="pairing-timing">
+                                <span>Use once before @Model.ExpiresAt?.ToString("HH:mm:ss 'UTC'").</span>
+                                <span id="pairing-remaining" role="timer"></span>
+                            </div>
                         </div>
+                        <p id="pairing-feedback" role="status">Waiting for Unity. Refresh connections after pairing if this page stays open.</p>
                         <form method="post" asp-page-handler="PairingCode">
                             <button type="submit" class="btn btn-outline-secondary btn-sm">Generate new code</button>
                         </form>
                     }
-                </li>
-                <li>
-                    <h3>Open PlaytestOps in Unity</h3>
-                    <p>In the project with the PlaytestOps package installed, choose <strong>Tools → PlaytestOps → Open PlaytestOps</strong>.</p>
-                </li>
-                <li>
-                    <h3>Connect to the dashboard</h3>
-                    <p>Enter this <strong>Dashboard address</strong> and your pairing code, then select <strong>Connect to PlaytestOps</strong>.</p>
-                    <div class="pairing-value">
-                        <code id="dashboard-address">@(Request.Scheme)://@(Request.Host.Value)</code>
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-copy-id="dashboard-address" aria-label="Copy dashboard address" hidden>Copy</button>
-                    </div>
-                    <p class="form-text">Once Unity connects, <a asp-page="/Index">open Tests</a> to see the project's test catalog.</p>
-                </li>
-            </ol>
-            <span id="copy-status" class="visually-hidden" role="status"></span>
+                    <span id="copy-status" class="visually-hidden" role="status"></span>
+                </div>
+            </div>
         }
         else
         {
             <p>Open this page through localhost on the dashboard machine to generate a pairing code.</p>
         }
     </section>
+    @if (Model.CanPair)
+    {
+        <section class="editor-help" aria-labelledby="setup-troubleshooting">
+            <h2 id="setup-troubleshooting">Connection help</h2>
+            <details><summary>The PlaytestOps menu is missing</summary>
+                <p>Check that the Editor package appears in Package Manager, then fix any compile errors in the Unity Console. The optional runtime package only adds support for built players.</p>
+            </details>
+            <details><summary>Unity rejected my code</summary>
+                <p>Use the address shown here and a new code from this dashboard. Confirm that no other Editor is connected. If you restarted the dashboard, pair again.</p>
+            </details>
+            <details><summary>My project connected but the catalog is empty</summary>
+                <p>In Package Manager, open PlaytestOps Editor and import <strong>Bridge Smoke Tests</strong> from Samples. In the PlaytestOps window, choose <strong>Discover / refresh tests</strong> and refresh Tests here.</p>
+            </details>
+        </section>
+    }
 }
 @{
     var previous = Model.Sessions.Where(session => !session.Connected).ToList();
@@ -97,7 +133,11 @@ else
         </ul>
     </section>
 }
-<p class="editor-connection-note">All dashboard tabs share one Editor connection. After restarting the dashboard, pair your Editor again to resume.</p>
+<p class="editor-connection-note">Pair again after restarting the dashboard. <a asp-page="/History">Saved results</a> remain available when Unity is closed.</p>
+@section Styles {
+    <link rel="stylesheet" href="~/css/editors.css" asp-append-version="true" />
+}
 @section Scripts {
+    <script src="~/js/copy-value.js" asp-append-version="true"></script>
     <script src="~/js/editors.js" asp-append-version="true"></script>
 }

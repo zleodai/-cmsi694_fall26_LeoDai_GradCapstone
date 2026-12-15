@@ -33,7 +33,8 @@ public sealed class BuildDeletionService(IServiceScopeFactory scopes, BridgeRegi
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var build = await db.UnityBuilds.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, ct);
         if (build is null) return null;
-        var blocked = !IsTerminal(build.State) ? "Pending, running and unknown builds cannot be deleted. Finish or resolve the build first."
+        var blocked = DemoRegistration.IsSample(build) ? DemoRegistration.ProtectedMessage
+            : !IsTerminal(build.State) ? "Pending, running and unknown builds cannot be deleted. Finish or resolve the build first."
             : streaming.IsBuildInUse(id) ? "This build has an active player or unfinished stream cleanup. Stop the stream and wait for the player to exit." : null;
         string? fileError = null;
         try { ValidateOutput(build, false, ct); }
@@ -55,6 +56,7 @@ public sealed class BuildDeletionService(IServiceScopeFactory scopes, BridgeRegi
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var build = await db.UnityBuilds.SingleOrDefaultAsync(item => item.Id == id, ct);
             if (build is null) return new(false, "Build not found. It may already have been deleted.", 404);
+            if (DemoRegistration.IsSample(build)) return new(false, DemoRegistration.ProtectedMessage);
             if (!IsTerminal(build.State)) return new(false, "Pending, running and unknown builds cannot be deleted. Finish or resolve the build first.");
             ct.ThrowIfCancellationRequested();
             if (deleteFiles)

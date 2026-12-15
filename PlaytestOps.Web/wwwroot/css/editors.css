@@ -1,0 +1,75 @@
+.editor-card {
+    padding: clamp(1.25rem, 2.2vw, 2rem);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-panel);
+}
+.editor-card h2 { margin: 0 0 1.4rem; font-size: 1.3rem; }
+.editor-card p { overflow-wrap: anywhere; color: var(--text-muted); }
+.editor-card .form-text { font-size: .85rem; margin: .6rem 0 0; }
+.editor-active { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1.5rem; }
+.editor-active h2 { overflow-wrap: anywhere; margin-bottom: .4rem; font-size: 1.6rem; }
+.editor-active form { max-width: 22rem; }
+.editor-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+.editor-active .editor-eyebrow { display: flex; align-items: center; gap: .5rem; color: var(--active-text); font-size: .875rem; font-weight: 600; }
+.editor-onboarding {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(20rem, .9fr);
+    gap: clamp(1.5rem, 4vw, 4rem);
+    align-items: start;
+}
+.pairing-steps { list-style: none; counter-reset: pairing; padding: 0; margin: 0; }
+.pairing-steps > li { position: relative; counter-increment: pairing; padding: .2rem 0 1.65rem 2.65rem; }
+.pairing-steps > li::before {
+    content: counter(pairing);
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: grid;
+    place-items: center;
+    width: 1.8rem;
+    height: 1.8rem;
+    font-weight: 650;
+    font-size: .85rem;
+    background: var(--active-background);
+    color: var(--active-text);
+    border-radius: 50%;
+}
+.pairing-steps > li:not(:last-child)::after { content: ""; position: absolute; top: 2.15rem; bottom: .35rem; left: .9rem; border-left: 1px solid var(--border); }
+.pairing-steps > li:last-child { padding-bottom: 0; }
+.pairing-steps h3, .pairing-panel h3 { font-size: 1.02rem; margin: 0 0 .5rem; }
+.pairing-steps p, .pairing-panel p { max-width: 62ch; margin: 0 0 .65rem; font-size: .9rem; }
+.pairing-steps p:last-child { margin-bottom: 0; }
+.pairing-steps strong { color: var(--text); font-weight: 550; }
+.package-path { font-size: .86rem; word-break: break-word; user-select: all; }
+.pairing-panel {
+    min-width: 0;
+    padding: clamp(1rem, 1.65vw, 1.5rem);
+    background: var(--surface-raised);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+}
+.pairing-panel .copy-value + h3 { margin-top: 1.5rem; }
+.pairing-panel .pairing-code { font-size: 1.1rem; letter-spacing: .09em; color: var(--accent); font-weight: 650; }
+.pairing-panel .btn-primary { margin-top: .5rem; }
+.pairing-timing { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin: .55rem 0; color: var(--text-muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+#pairing-remaining { font-weight: 600; color: var(--text); }
+#pairing-feedback { margin-block: 1.2rem .7rem; font-size: .88rem; }
+.editor-history { list-style: none; margin: 0; padding: 0; }
+.editor-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; padding-block: .5rem; overflow-wrap: anywhere; }
+.editor-history span, .editor-connection-note { color: var(--text-muted); }
+.editor-connection-note { margin-top: 1.3rem; font-size: .875rem; }
+.editor-help { margin-top: 2rem; }
+.editor-help h2 { margin: 0 0 .75rem; font-size: 1.1rem; }
+.editor-help details { border-block-start: 1px solid var(--border); font-size: .93rem; }
+.editor-help summary { padding: .85rem .15rem; }
+.editor-help p { color: var(--text-muted); max-width: 80ch; padding-left: 1.25rem; }
+@media (max-width: 1060px) {
+    .editor-onboarding { grid-template-columns: minmax(0, 1fr); }
+    .pairing-panel { order: -1; }
+}
+@media (max-width: 470px) {
+    .editor-card { padding: 1rem; }
+    .pairing-panel .copy-value { flex-wrap: wrap; }
+    .editor-actions { align-items: start; flex-direction: column; }
+}

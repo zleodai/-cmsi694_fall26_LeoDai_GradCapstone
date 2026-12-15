@@ -12,7 +12,7 @@
             <h2>Test catalog</h2>
             @if (!Model.LoadFailed && Model.Tests.Count > 0)
             {
-                <p>@Model.Tests.Count @(Model.Tests.Count == 1 ? "test" : "tests") · Queue one or more to run in sequence. Expand an attempt for its logs.</p>
+                <p>Tests run in queue order. Open the logs to investigate a failure.</p>
             }
         </div>
         <form method="get" asp-page="/Index" hx-get="@Url.Page("/Index", "Tests")"
@@ -49,33 +49,45 @@
 }
 else if (Model.ConnectedProjects is null || Model.ConnectedProjects.Count == 0)
 {
-    <div class="empty-state test-connect">
-        <h2>No Unity Editor connected.</h2>
-        <p>Connect your project to discover its tests and queue a run.</p>
-        <a asp-page="/Editors" class="btn btn-primary">Connect a Unity Editor</a>
-    </div>
-    <nav class="saved-test-work" aria-labelledby="saved-work-title">
-        <h2 id="saved-work-title">Review saved work</h2>
-        <ul>
-            <li><a asp-page="/Builds">Build history</a><span>Find build artifacts and compilation logs.</span></li>
-            <li><a asp-page="/Loads">Load test reports</a><span>Inspect player counts and server performance.</span></li>
-            <li><a asp-page="/Soaks">Soak test reports</a><span>Review stability over longer sessions.</span></li>
-        </ul>
-    </nav>
+    <partial name="_TestStart" model="Model" />
 }
 else if (Model.Tests.Count == 0)
 {
     <div class="empty-state">
         <h2>No tests discovered.</h2>
+        <p>If this is a new project, import <strong>Bridge Smoke Tests</strong> from the PlaytestOps Editor samples in Unity Package Manager.</p>
         <p>In Unity, open <strong>Tools → PlaytestOps → Open PlaytestOps</strong> and choose <strong>Discover / refresh tests</strong>. Then choose <strong>Refresh tests</strong> here.</p>
     </div>
 }
 else
 {
+    <div class="catalog-controls" hidden>
+        <div class="test-filter-set" role="group" aria-label="Filter by latest status">
+            <button type="button" data-status="all" aria-pressed="true">All <span>@Model.Tests.Count</span></button>
+            <button type="button" data-status="failed" aria-pressed="false">Failed <span></span></button>
+            <button type="button" data-status="active" aria-pressed="false">Active <span></span></button>
+            <button type="button" data-status="passed" aria-pressed="false">Passed <span></span></button>
+            <button type="button" data-status="not-started" aria-pressed="false">Unrun <span></span></button>
+        </div>
+        <div class="test-search">
+            <input id="test-search" type="search" class="form-control" aria-label="Search tests" placeholder="Find a test or assembly…" />
+            <select id="test-mode" class="form-select" aria-label="Filter by Unity mode">
+                <option value="">All modes</option>
+                <option value="EditMode">Edit Mode</option>
+                <option value="PlayMode">Play Mode</option>
+            </select>
+        </div>
+    </div>
+    <p id="test-match-count" role="status" hidden></p>
+    <div class="empty-state" id="no-test-matches" hidden>
+        <h2>No matching tests</h2>
+        <p>Try a shorter search or reset your filters.</p>
+        <button type="button" class="btn btn-outline-secondary mt-3" id="reset-test-filters">Reset filters</button>
+    </div>
     <div class="test-table-wrap">
         <table class="test-table">
             <caption class="visually-hidden">Playtests from connected Unity Editors with descriptions and current status</caption>
-            <thead><tr><th scope="col">Status</th><th scope="col">Name</th><th scope="col">Description</th></tr></thead>
+            <thead><tr><th scope="col">Status</th><th scope="col">Test</th><th scope="col">Details</th><th scope="col">Action</th></tr></thead>
             <tbody>
             @foreach (var test in Model.Tests)
             {
@@ -92,46 +104,50 @@ else
                 var canRun = Model.CanRun && test.ProjectId is not null && Model.ConnectedProjects?.Contains(test.ProjectId) == true && test.IsAvailable && (test.RunState is "Runnable" or "Explicit") && !testBusy;
                 if (latest?.State == "Pending") { label = "Starting"; statusClass = "running"; }
                 if (latest?.State == "Queued") { label = $"Queued #{latest.QueuePosition}"; statusClass = "queued"; }
-                <tr data-test-id="@test.Id">
+                <tr data-test-id="@test.Id" data-state="@(testBusy ? "active" : statusClass)" data-mode="@test.Mode" data-assembly="@test.Assembly">
                     <td><span class="test-status status-@statusClass">@label</span></td>
-                    <th scope="row">@test.Name
+                    <th scope="row"><span class="test-name">@test.Name</span>
                         <small class="d-block fw-normal">@(test.Project is null ? "Placeholder" : $"{test.Project.Name} · {test.Mode}")</small>
                         @if (!test.IsAvailable) { <small class="d-block">Not in the latest discovery</small> }
                         @if (test.RunState is not null && test.RunState != "Runnable") { <small class="d-block">@test.RunState</small> }
                     </th>
                     <td class="test-description">
-                        <p>@test.Description</p>
-                        <form method="post" asp-page="/Index" asp-page-handler="Run" hx-post="@Url.Page("/Index", "Run")"
-                              hx-target="#test-list" hx-swap="innerHTML" hx-sync="#test-list:drop" hx-disabled-elt="#test-list form button:not([disabled]), .refresh-button:not([disabled])" hx-request='{"timeout":15000}'>
-                            <input type="hidden" name="testId" value="@test.Id" />
-                            <button class="btn btn-primary btn-sm" type="submit" disabled="@(!canRun)" aria-label="Queue @test.Name (@test.Mode)">@(testBusy ? "Already queued / running" : "Queue test")</button>
-                            <small>@(testBusy ? (latest?.State == "Queued" ? $"Position {latest.QueuePosition} in this project’s queue." : "This test is starting or running.") : !Model.CanRun ? "Run from the server machine for now." : Model.ConnectedProjects?.Contains(test.ProjectId ?? "") != true ? "Connect Unity to run." : !test.IsAvailable ? "Refresh discovery in Unity." : "")</small>
-                        </form>
+                        @if (!string.IsNullOrEmpty(test.Description)) { <p>@test.Description</p> }
                         @if (latest is not null)
                         {
-                            <details class="run-results">
-                                <summary>Latest attempt: @latest.State · @latest.DurationSeconds.ToString("F3")s</summary>
-                                <p>Requested @latest.RequestedAt.ToString("u") · Outcome: @(string.IsNullOrEmpty(latest.Outcome) ? "Awaiting Unity" : latest.Outcome)</p>
-                                @if (latest.StartedAt is not null) { <p>Started @latest.StartedAt.Value.ToString("u")</p> }
-                                @if (latest.FinishedAt is not null) { <p>Finished @latest.FinishedAt.Value.ToString("u")</p> }
-                                @if (!string.IsNullOrEmpty(latest.Message)) { <h3>Result / error</h3><pre>@latest.Message</pre> }
+                            @if (latest.State == "Failed" && !string.IsNullOrWhiteSpace(latest.Message))
+                            {
+                                <p class="test-failure-message">@latest.Message</p>
+                            }
+                            <details class="run-results" data-attempt="@latest.Id">
+                                <summary>Latest attempt: @latest.State@(!testBusy ? $" · {latest.DurationSeconds:F3}s" : "")</summary>
+                                @if (!string.IsNullOrEmpty(latest.Message)) { <pre>@latest.Message</pre> }
                                 @if (!string.IsNullOrEmpty(latest.StackTrace)) { <h3>Stack trace</h3><pre>@latest.StackTrace</pre> }
                                 @if (!string.IsNullOrEmpty(latest.Output)) { <h3>Test output</h3><pre>@latest.Output</pre> }
-                                <small>Run ID: @latest.Id</small>
-                                <p><a asp-page="/Runs" asp-route-id="@latest.Id">View full logs</a></p>
+                                <small>Requested @latest.RequestedAt.ToString("u") · @(string.IsNullOrEmpty(latest.Outcome) ? "Awaiting Unity" : latest.Outcome)</small>
                                 @if (test.Runs.Count > 1)
                                 {
                                     <h3>Previous attempts</h3>
                                     @foreach (var attempt in test.Runs.OrderByDescending(x => x.RequestedAt).Skip(1))
                                     {
-                                        <details><summary>@attempt.RequestedAt.ToString("u") · @attempt.State · @attempt.DurationSeconds.ToString("F3")s</summary>
-                                            <p>Outcome: @attempt.Outcome · Run ID: @attempt.Id</p>
-                                            <pre>@attempt.Message</pre><pre>@attempt.StackTrace</pre><pre>@attempt.Output</pre>
-                                            <p><a asp-page="/Runs" asp-route-id="@attempt.Id">View full logs</a></p>
-                                        </details>
+                                        <a asp-page="/Runs" asp-route-id="@attempt.Id" class="d-block">
+                                            @attempt.RequestedAt.ToString("u") · @attempt.State · @attempt.DurationSeconds.ToString("F3")s
+                                        </a>
                                     }
                                 }
                             </details>
+                        }
+                    </td>
+                    <td class="test-actions">
+                        <form method="post" asp-page="/Index" asp-page-handler="Run" hx-post="@Url.Page("/Index", "Run")"
+                              hx-target="#test-list" hx-swap="innerHTML" hx-sync="#test-list:drop" hx-disabled-elt="#test-list form button:not([disabled]), .refresh-button:not([disabled])" hx-request='{"timeout":15000}'>
+                            <input type="hidden" name="testId" value="@test.Id" />
+                            <button class="btn btn-outline-secondary btn-sm" type="submit" disabled="@(!canRun)" aria-label="Queue @test.Name (@test.Mode)">@(testBusy ? "Already queued / running" : "Queue test")</button>
+                            <small>@(testBusy ? (latest?.State == "Queued" ? $"Position {latest.QueuePosition} in this project’s queue." : "This test is starting or running.") : !Model.CanRun ? "Run from the server machine for now." : Model.ConnectedProjects?.Contains(test.ProjectId ?? "") != true ? "Connect Unity to run." : !test.IsAvailable ? "Refresh discovery in Unity." : !canRun ? test.SkipReason ?? "Unity marked this test unavailable." : "")</small>
+                        </form>
+                        @if (latest is not null)
+                        {
+                            <a asp-page="/Runs" asp-route-id="@latest.Id" aria-label="Open logs for @test.Name">Open logs</a>
                         }
                     </td>
                 </tr>
