@@ -14,13 +14,13 @@ $launcher = '.\Tools\SandboxieLauncher\bin\Debug\net10.0\SandboxieLauncher.exe'
 
 Use the installed Sandboxie path shown on your machine. `inspect` reads configured enabled boxes and their current Windows-session process identities. It does not start applications.
 
-For an existing Corporate Hell build, set explicit paths and choose a new receipt in an existing directory outside both the game and Steam installation:
+For your existing Windows game, set explicit paths and choose a new receipt in an existing directory outside both the game and Steam installation.
 
 ```powershell
 $options = @(
     '--start', 'C:\Program Files\Sandboxie\Start.exe',
     '--steam', 'C:\Program Files (x86)\Steam\steam.exe',
-    '--game', 'C:\Users\Leo\GameDev\Corporate Hell\Builds\Main\Corporate Hell.exe',
+    '--game', 'D:\Builds\ExampleGame\ExampleGame.exe',
     '--box', 'DefaultBox',
     '--include-host',
     '--receipt', "$env:TEMP\playtestops-steam-session-001.json",
@@ -32,7 +32,7 @@ $options = @(
 
 Repeat `--box <name>` for additional existing boxes. Names must be distinct, 1–38 ASCII letters, digits or underscores. Do not launch other copies of the selected game in those boxes concurrently with this operation. The launcher refuses a box already running that executable. `dry-run` checks files, boxes and process conflicts but does not initialize Steam or establish authentication.
 
-The native Steam DLL defaults to `<game name>_Data\Plugins\x86_64\steam_api64.dll`; use `--api <absolute path>` if the existing build uses another location within its build directory. The build must already contain a positive numeric `steam_appid.txt`. The tool never creates or updates it. The current Corporate Hell test build uses App ID 480, but other valid existing App IDs are supported.
+The native Steam DLL defaults to `<game name>_Data\Plugins\x86_64\steam_api64.dll`. Use `--api <absolute path>` if the existing build uses another location within its build directory. The build must already contain a positive numeric `steam_appid.txt`. The tool never creates or updates it. The standalone launcher supports valid IDs beyond the dashboard's development App ID 480.
 
 Before starting any games, the launcher runs its own short-lived probe in each selected sandbox and, only with `--include-host`, in the normal session. The probe first verifies its native membership and then initializes the build's Steam API with modern `SteamAPI_InitFlat` (or legacy `SteamAPI_Init`/`SteamAPI_InitSafe` when the flat initializer is absent), followed by `BLoggedOn` and `GetSteamID`. The parent validates the probe's nonce, PID, box or unboxed host context, Windows session and process creation time. Every selected context must report an authenticated, nonzero Steam identity; duplicate identities abort before game startup. Host probing requires explicit opt-in; a boxed probe cannot masquerade as a normal host probe. Existing sandbox policies must permit the .NET launcher, the selected files and local TCP communication; failures do not trigger policy changes.
 

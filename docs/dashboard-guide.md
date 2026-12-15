@@ -1,6 +1,6 @@
 # Using the PlaytestOps dashboard
 
-For a first run, connect one Unity Editor and queue one of its existing tests. You can add a Windows build, multiplayer workloads, and branch automations independently after that.
+For a first run, open **Try-Arena.cmd** from the extracted Windows ZIP. Choose **Start streams** to try two local players without connecting an Editor. Choose **PlaytestOps.cmd** when working on your own project. To work from source, follow the steps below.
 
 ## Start and stop the dashboard
 
@@ -18,7 +18,7 @@ Stop-Process -Id $dashboard.ProcessId
 
 The launch script keeps history in `PlaytestOps.Web/App_Data/playtestops.db`. Restart from the same checkout to see those records. If you switch checkouts, stop the old dashboard, then run the new launcher with `-DatabasePath 'C:\previous-checkout\PlaytestOps.Web\App_Data\playtestops.db'` to reopen the same history. Build records still refer to the original player files.
 
-The navigation is grouped by task. **Project** has Editors, Scripts, and Version control. **Build & release** has Build settings, Builds, and Automations. **Playtest** has Tests, Streaming, Load tests, Soak tests, and Compare runs. On a phone or a narrow window, open **Menu** to switch pages.
+Press **Ctrl+K** to jump to a page. The navigation is grouped by task. **Project** has Editors, Scripts, and Version control. **Build & release** has Build settings, Builds, and Automations. **Workspace** has Tests, Streaming and History. **Performance** has Load tests, Soak tests and Compare runs. On a phone or a narrow window, open **Menu** to switch pages.
 
 ## Pair Unity and run a test
 
@@ -42,13 +42,22 @@ You can open a saved build or report after disconnecting the Editor. If someone 
 | What changes while a match stays open? | **Soak tests** | Select a soak-capable build, player count, duration and seed. Open its report, pick a player and inspect a point on the timeline alongside that player's logs. |
 | Did a newer build regress? | **Playtest → Compare runs** | Pick finished, sampled runs from the same project and scenario. Set the baseline, select the candidate and compare the overlapping time window. |
 
-In **Streaming**, capture dimensions and the input-to-video marker are under **Advanced capture settings**. If **Start streams** is unavailable, read the reason in session setup. In Steam multiplayer, select one ready sandbox per joining client. If there is already a session, use its viewer or stop it before starting another.
+In **Streaming**, capture dimensions and the input-to-video marker are under **Capture settings**. If **Start streams** is unavailable, read the reason in session setup. In Steam multiplayer, select one ready sandbox per joining client. If there is already a session, use its viewer or stop it before starting another.
 
 To read a finished load test, open its run from history. **Highest connected** counts players who joined, **Highest sustained** shows how many held the stage, and **Highest passing** also requires the configured limits to pass. To investigate a soak, select **Host** or a client, move the playhead to a spike, and inspect that player's measurements and logs at the same point.
 
 **Prepare a multiplayer build.** Install `UnityPackages/com.playtestops.runtime/package.json` from the same checkout and rebuild. For the PlaytestOps Test arena, import the matching load/soak samples from Package Manager and include the lobby and gameplay scenes. Another game needs its own supported workload adapter. For visible streaming, enable the Unity Input System and build a Windows x64 player with graphics. For Steam, sign into the host Steam client and a separate account in each selected Sandboxie box. Local KCP works without a Steam account.
 
 [Runtime package and game integration](../UnityPackages/com.playtestops.runtime/README.md) · [KCP latency controls](latency-inducer.md) · [Load test configuration](load-testing.md) · [Steam setup](steam-streaming.md)
+
+## Repeat a workload and find its result
+
+1. On **Load tests** or **Soak tests**, enter the schedule, seed, graphics mode and limits. Expand **Save these settings as a profile**. Use a descriptive name like **KCP smoke (4 to 8)**. Saving a profile does not launch a player.
+2. For the next build, select that profile and choose **Apply**. Review the settings before starting. The build and the request ID are selected separately each time.
+3. Open **History**. Filter by activity, result or Pacific date. You can search for a project, test name, build reference, run ID or part of the displayed message. Open a result for details, even with the Editor closed.
+4. In a branch rule, add a **Build** step before a load or soak step and choose a saved profile. The rule keeps a copy of the workload. Deleting or recreating the library entry cannot change a queued or saved rule. Edit the rule to choose a replacement.
+
+See [how to interpret performance reports](performance-analysis.md).
 
 ## Automate a branch workflow
 

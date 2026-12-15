@@ -4,6 +4,7 @@ param(
     [string]$CacheDirectory = (Join-Path $env:LOCALAPPDATA 'PlaytestOps\Arena'),
     [string]$UnityPath,
     [switch]$PrepareOnly,
+    [switch]$FreshProject,
     [switch]$Rebuild
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,24 @@ $mirrorHash = 'F8842CB14B4231170A6F60B7CD7F5F2537674431083BC1DAA70738BDE912557F'
 $cache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDirectory)
 $archive = Join-Path $cache $archiveName
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+
+function Test-ArenaOutput([string]$outputPath, [string]$buildId, [string]$sourceRevision) {
+    foreach ($file in @('Player.exe','UnityPlayer.dll','Player_Data\boot.config','build-manifest.json',
+                         '.playtestops-build','playtestops-streaming.json')) {
+        if (!(Test-Path -LiteralPath (Join-Path $outputPath $file) -PathType Leaf)) { return $false }
+    }
+    try {
+        $manifest = Get-Content -LiteralPath (Join-Path $outputPath 'build-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $marker = Get-Content -LiteralPath (Join-Path $outputPath 'playtestops-streaming.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        return ($manifest.buildId -ceq $buildId -and $manifest.sourceRevision -ceq $sourceRevision -and
+            $manifest.result -ceq 'Succeeded' -and $manifest.totalErrors -eq 0 -and !$manifest.artifactListTruncated -and
+            $manifest.activeTarget -ceq 'StandaloneWindows64' -and $marker.buildGuid -and $marker.buildGuid -ceq $manifest.buildGuid -and
+            $marker.protocolVersion -eq 1 -and $marker.packageVersion -ceq '0.1.0' -and
+            $marker.capture -ceq 'framebuffer' -and $marker.transport -ceq 'webrtc' -and $marker.input -ceq 'input-system' -and
+            'arena-kcp' -cin $marker.launchProfiles -and 'arena-load-v1' -cin $marker.launchProfiles -and
+            'arena-soak-v1' -cin $marker.launchProfiles -and $marker.loadMaxPlayers -ge 32)
+    } catch { return $false }
+}
 
 function Install-ArenaMirror([string]$assets) {
     if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
@@ -76,7 +95,10 @@ try {
     $revision = [BitConverter]::ToString($hash.ComputeHash($utf8.GetBytes(($receipts -join '|')))).Replace('-', '').ToLowerInvariant()
 } finally { $hash.Dispose() }
 
-$homeDir = Join-Path $cache $revision.Substring(0, 16)
+# Release builds must never import a user's editable demo cache.
+$leaf = if ($FreshProject) { 'pub-' + [guid]::NewGuid().ToString('N').Substring(0, 16) } else { $revision.Substring(0, 16) }
+$homeDir = Join-Path $cache $leaf
+if ($FreshProject -and (Test-Path -LiteralPath $homeDir)) { throw 'The release staging path is already occupied.' }
 $project = Join-Path $homeDir 'PlaytestOps Arena'
 $ready = Join-Path $homeDir 'project-ready.txt'
 $receipt = Join-Path $project 'demo.json'
@@ -103,9 +125,11 @@ try {
     if ($PrepareOnly) { return $project }
     if (!$Rebuild -and (Test-Path -LiteralPath $receipt)) {
         $saved = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
-        if ($saved.buildId -match '^[0-9a-f]{32}$' -and $saved.revision -eq $revision -and (Test-Path -LiteralPath (Join-Path $project "Builds\PlaytestOps\$($saved.buildId)\Player.exe"))) {
+        if ($saved.buildId -cmatch '^[0-9a-f]{32}$' -and $saved.revision -ceq $revision -and
+            (Test-ArenaOutput (Join-Path $project "Builds\PlaytestOps\$($saved.buildId)") $saved.buildId $revision)) {
             return $project
         }
+        Write-Host 'The cached build is missing files or capabilities. Building a new Arena player.'
     }
     $build = [guid]::NewGuid().ToString('N')
     $log = Join-Path $homeDir "build-$build.log"
@@ -125,8 +149,12 @@ try {
     if ($code -ne 0 -or !(Test-Path -LiteralPath (Join-Path $output 'build-manifest.json'))) {
         throw "Arena build failed (exit $code). Check $log and make sure this sample is closed in the Editor."
     }
-    $capability = Get-Content -LiteralPath (Join-Path $output 'playtestops-streaming.json') -Raw | ConvertFrom-Json
-    if ('arena-kcp' -notin $capability.launchProfiles) { throw 'The new player does not support arena streaming.' }
+    if (Select-String -LiteralPath $log -Pattern 'Unable to parse file (?:ProjectSettings|Assets)[\\/]|\[Parser Failure at line' -Quiet) {
+        throw "Unity could not parse a sample project file. Inspect $log before using this build."
+    }
+    if (!(Test-ArenaOutput $output $build $revision)) {
+        throw 'The Arena must support KCP streaming, soak tests and at least the 32-player load milestone.'
+    }
     $json = [ordered]@{ buildId = $build; revision = $revision } | ConvertTo-Json
     [IO.File]::WriteAllText($receipt, $json, $utf8)
     return $project

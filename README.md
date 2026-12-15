@@ -1,49 +1,49 @@
 # PlaytestOps
 
-Run Unity tests, build Windows players, and inspect multiplayer sessions from a local dashboard.
+Run Unity tests, build Windows players, control multiplayer sessions and investigate regressions from a local dashboard. The included **PlaytestOps Arena** is a small Mirror/KCP game with a playable host, clients and automated workloads.
 
-## Start here
+## Try it on Windows x64
 
-On Windows with the .NET 10 SDK installed, open PowerShell in this repository and run:
+| Goal | Start here | What you need |
+| --- | --- | --- |
+| Try the multiplayer demo | Extract the Windows demo ZIP and double-click **Try-Arena.cmd** | A writable folder, a WebRTC-capable browser and a graphics device |
+| Connect your project | Double-click **PlaytestOps.cmd** in the ZIP, then open **Editors** | Unity 6000.6 and the included Editor package |
+| Work from the repository | Follow [Run from source](#run-from-source) | .NET 10 SDK and PowerShell |
+| Run a branch rule | Open **Automations** and configure a [dedicated runner](docs/branch-automation.md) | Unity, Unity Version Control and a separate workspace |
 
-```powershell
-.\Start-PlaytestOps.ps1 -Foreground
-```
+The packaged demo includes the .NET runtime and a compiled game. It works without an open Unity Editor, Steam, a sandbox or a cloud login. GitHub's automatic **Source code** archives contain the source and build scripts. The Windows ZIP is a separate build artifact.
 
-Open [the local dashboard](http://localhost:5286). Press **Ctrl+C** in the same terminal to stop it. For your first test, install the Editor package from this checkout, pair Unity through **Editors**, then open **Tests**.
+1. Extract the whole Windows ZIP to a short local path such as `C:\PlaytestOps`. Use an SSD for active workloads. If you received a checksum file, compare it with `Get-FileHash .\PlaytestOps-*-win-x64.zip` before extraction.
+2. Open **Try-Arena.cmd** and use the page it opens. If the browser stays closed, visit [Streaming on localhost:5287](http://localhost:5287/Streaming). Check that **PlaytestOps Arena** and **Host + 1 client** are selected. Choose **Start streams**. Click a player to control it. Press **Esc** to return to the dashboard. Select **Focus view** to enlarge one player.
+3. Choose **Stop session** before trying another workload. For a short test, open **Load tests**, set targets to `4, 8`, a 20-second hold and 10 seconds to settle. Save a profile to repeat the same test. Open **History** to find results after restarting.
+4. Finish any active test, then press **Ctrl+C** in the launcher window to stop the dashboard. Closing a tab only disconnects the viewer.
 
-[Dashboard usage guide](docs/dashboard-guide.md) · [Branch automation setup](docs/branch-automation.md)
+The normal dashboard uses [localhost:5286](http://localhost:5286) and `PlaytestOps.Web\App_Data\playtestops.db`. The Arena uses `demo.db` in the same folder, keeps its own workload profiles and disables branch runners. Start the same launcher to see the same history. Stop the dashboard and back up `App_Data` before upgrading. You can move the complete stopped demo folder. Keep your own Unity build folders in their original locations.
 
-## Install on a Windows x64 PC
+[Dashboard guide](docs/dashboard-guide.md) · [Streaming controls](docs/streaming-workspace.md) · [Performance checks](docs/performance-analysis.md) · [Release validation](docs/release-verification.md)
 
-PlaytestOps runs a local web dashboard. You can open it on a fresh machine before installing Unity, Steam or Sandboxie. Add Unity when you want to run project tests or build a player. Only **Steam multiplayer** uses Sandboxie.
+## Run from source
 
-### Run the packaged dashboard
-
-1. Extract the entire Windows x64 ZIP into a permanent folder your Windows account can write to. Keep the executable, its DLLs, `wwwroot`, `docs` and `UnityPackages` together. The self-contained package includes the .NET runtime.
-2. Open PowerShell **in the extracted folder** and run:
-
-   ```powershell
-   .\PlaytestOps.Web.exe --environment Development --urls http://localhost:5286
-   ```
-
-3. Open [Editors](http://localhost:5286/Editors). An empty editor list is expected until you pair a project. This local launch creates and migrates `App_Data\playtestops.db` in the extracted folder on first use. Keep that folder when upgrading to retain your run history. For a port conflict, replace `5286` in both the command and the browser URL.
-4. Stop active playtests in the dashboard, then press **Ctrl+C** in the PowerShell window to shut down. Restart from the same folder to use the same database.
-
-### Run from source
-
-Get the [repository source](https://github.com/zleodai/-cmsi694_fall26_LeoDai_GradCapstone) on the machine and install the Windows x64 **.NET 10 SDK**. The first build restores packages from NuGet. From the repository root, in PowerShell 7, run:
+Install the Windows x64 [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows). Open PowerShell in the repository root. The first build restores packages from NuGet.
 
 ```powershell
-.\Start-PlaytestOps.ps1
+.\Start-PlaytestOps.ps1 -Foreground -OpenBrowser
 ```
 
-Open the `Url` printed by the launcher (default [localhost:5286](http://localhost:5286)). It starts a background process and prints its `ProcessId`, database and log paths. To stop it after ending active runs, use `Stop-Process -Id <ProcessId>` with the printed number. Use `-Port 5287` to choose another port, or `-NoBuild` to reuse a previous build. Source launches store the database and logs under `PlaytestOps.Web\App_Data`. [Download .NET 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Install PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+To build and try the Arena from source, install a licensed **Unity 6000.6.0f1** Editor with Windows build support. Close any previous Editor instance of the cached Arena. Run this command from the same directory.
 
-### Connect a Unity project
+```powershell
+.\Start-PlaytestOps.ps1 -Demo -Port 5287 -Foreground -OpenBrowser
+```
+
+The launcher prepares a separate Unity project under `%LOCALAPPDATA%\PlaytestOps\Arena`, downloads Mirror 96.0.1 with a pinned SHA-256, restores Unity dependencies and builds the Windows player. Initial import and shader compilation can take several minutes. Repeat launches reuse a matching build. Use `-DemoDirectory D:\ArenaCache` for another cache location or `-UnityPath 'D:\Unity\Editor\Unity.exe'` for a nonstandard Editor installation. To inspect the sample project without launching a build, run `.\Tools\Prepare-Demo.ps1 -PrepareOnly` and open the path it prints in Unity Hub. The directory in `Samples` is the source template.
+
+Use `-Port 5290` to change the address or `-NoBuild` to reuse a Release build. Omitting `-Foreground` starts a background process and prints its URL, process ID and log paths. After ending active runs, stop that instance using `Stop-Process -Id <ProcessId>` with its printed ID.
+
+## Connect a Unity project
 
 1. Open the project in Unity **6000.6 or later** on the dashboard PC. In **Window → Package Management → Package Manager**, choose **+ → Install package from disk** and select `UnityPackages/com.playtestops.editor/package.json` from this distribution. Keep the package folder in place. Unity resolves its Test Framework dependency.
-2. On the dashboard’s **Editors** page, generate a pairing code. In Unity, open **Tools → PlaytestOps → Open PlaytestOps**, enter the dashboard origin (for example `http://localhost:5286`) and the code, then connect. The plug-in initially suggests port `5282`; enter the port your dashboard is actually using.
+2. On the dashboard’s **Editors** page, generate a pairing code. In Unity, open **Tools → PlaytestOps → Open PlaytestOps**, enter the dashboard origin (for example `http://localhost:5286`) and the code, then connect. The plug-in initially suggests port `5286` and remembers your last successful address.
 3. Choose **Discover / refresh tests** in Unity, refresh the dashboard and run a project test. For Windows player builds, install the matching Windows build support for your scripting backend in Unity Hub, select the Windows profile and save its scenes. [Editor package setup](UnityPackages/com.playtestops.editor/README.md)
 
 | To use | Additional setup on the machine |
@@ -54,7 +54,7 @@ Open the `Url` printed by the launcher (default [localhost:5286](http://localhos
 
 ### Optional installation for Steam multiplayer
 
-For an existing game outside the dashboard, the [standalone Steam session launcher](Tools/SandboxieLauncher/README.md) can start a preconfigured group and save a cleanup receipt. Dashboard streaming works independently of that tool.
+For an existing game outside the dashboard, the [standalone Steam session launcher](Tools/SandboxieLauncher/README.md) in the source repository can start a preconfigured group and save a cleanup receipt. Dashboard streaming works independently of that tool.
 
 1. Install the [Steam desktop client](https://store.steampowered.com/about/) and [Sandboxie Plus or Classic](https://sandboxie-plus.com/downloads/) on the Windows x64 dashboard host. Use the normal Steam session for the host. In Sandboxie, create one persistent box per additional player, run Steam inside each box and sign in manually with a **different account** in each session. Leave Steam running in each. Any configured box name works.
 2. The dashboard finds Steam under the standard 32-bit Program Files folder and checks both `Sandboxie\Start.exe` and `Sandboxie-Plus\Start.exe` under Program Files. If your installations live elsewhere, set these variables in the PowerShell window **before starting the dashboard**. Replace both example paths with the real executable locations. Sandboxie needs its installed `SbieDll.dll` beside `Start.exe`.
@@ -64,22 +64,20 @@ For an existing game outside the dashboard, the [standalone Steam session launch
    $env:SteamSessions__SteamExecutablePath = 'D:\Games\Steam\steam.exe'
    ```
 
-3. Build a supported Steam player through **Builds**. The separate **PlaytestOps Test** Unity project supplies the `steamMultiplayer` profile, Mirror/FizzySteamworks integration and a build step that writes `steam_appid.txt` with development App ID `480`. The dashboard checks the build’s Steam capability and artifacts. The playable game is a separate project from this distribution. [Steam example configuration](docs/steam-example-project.md)
+3. Build a supported Steam player through **Builds**. The separate **PlaytestOps Test** Unity project supplies the `steamMultiplayer` profile, Mirror/FizzySteamworks integration and a build step that writes `steam_appid.txt` with development App ID `480`. The dashboard checks the build’s Steam capability and artifacts. The bundled Arena is KCP only. Steam requires a separate Steam-capable project. [Steam example configuration](docs/steam-example-project.md)
 4. On **Streaming**, select the successful Steam build, choose 2–4 total players, select **Steam multiplayer** and check one available box per client. If **Start streams** stays disabled, check the host and boxed Steam sessions, executable paths and number of selected boxes. The dashboard detects running Steam processes. Each account must also be signed in for the players to join. [Steam streaming setup and live validation](docs/steam-streaming.md)
 
-### Build a distributable ZIP
+## Verify and package a release
 
-On the packaging machine, start in a **clean source checkout** with the .NET 10 SDK. The following publishes the dashboard and copies the matching Unity packages and documentation into a fresh staging folder. Run the installed app from a separate extracted copy so the ZIP stays free of local history and settings.
+Use a clean checkout on Windows. [Verification instructions](docs/release-verification.md) list the prerequisites and which suites use fixtures. The packaging command also needs the Unity installation described above. It publishes the Windows x64 dashboard, verifies the Arena artifacts, and writes a ZIP and SHA-256 file to `output\releases`. Give each build a new version.
 
 ```powershell
-$packageDir = Join-Path $env:TEMP ('PlaytestOps-win-x64-' + [guid]::NewGuid().ToString('N'))
-dotnet publish .\PlaytestOps.Web\PlaytestOps.Web.csproj -c Release -r win-x64 --self-contained true -o $packageDir
-if ($LASTEXITCODE -ne 0) { throw 'Dashboard publish failed.' }
-Copy-Item -LiteralPath .\UnityPackages, .\docs -Destination $packageDir -Recurse
-Copy-Item -LiteralPath .\README.md -Destination $packageDir
-Compress-Archive -Path "$packageDir\*" -DestinationPath "$packageDir.zip"
-Write-Output "$packageDir.zip"
+.\Tools\Verify.ps1 -IncludeSoakFixture
+.\Tools\Publish-PlaytestOps.ps1 -Version demo-local
+.\Tools\Verify-Package.ps1 -Package .\output\releases\PlaytestOps-demo-local-win-x64.zip
 ```
+
+Publishing builds a fresh Arena project, even if you previously edited the sample cache. Only the verified Mirror download is shared. Use `-DemoDirectory D:\ArenaCache` for a different staging drive or `-KeepBuildDirectory` to inspect the Unity build and log after packaging. The ZIP includes the matching runtime and Editor packages and excludes saved sessions, credentials, the Unity Library and debug backup directory. It is unsigned. Test a clean extraction before handing it to another developer.
 
 ## Connected Unity dashboard
 
@@ -95,19 +93,19 @@ See [Windows build settings coverage, formats and safety](docs/windows-build-set
 
 **Builds** (`/Builds`, Editor package 0.5.0+) starts local Windows player builds with a fresh server-issued ID and a new `Builds/PlaytestOps/<id>/Player.exe` output. Build history and all captured debug/warning/error entries are persisted in SQLite and remain readable after disconnect/restart. A worker streams logs during Unity's synchronous build call. Each result retains an artifact manifest and executable SHA-256 on the Editor host; it does not launch the player or deploy remotely.
 
-See [Windows build execution and recovery](docs/windows-build-execution.md) for profile fidelity, output ownership, bounds, unknown-result recovery and proof boundaries. Apply EF migrations before production startup; Development startup migrates automatically.
+See [Windows build execution and recovery](docs/windows-build-execution.md) for profile fidelity, output ownership, bounds, unknown-result recovery and proof boundaries. The supplied launchers apply database migrations on startup. Direct production hosting requires explicit migration.
 
 **Steam streaming** (`/Streaming`) can launch an approved Steam-capable build with the normal Steam session as host and selected Sandboxie clients. See [Steam streaming setup and use](docs/steam-streaming.md) for prerequisites, local path configuration and evidence limits.
 
 **KCP latency testing** (`/Streaming`) adds adjustable game-network delay during a local multiplayer session. Expand **Game network latency (KCP)** to apply an added RTT range or reset it, and view measured per-client game RTT. See [Local KCP latency inducer](docs/latency-inducer.md) for usage and validation results.
 
-**Soak tests** (`/Soaks`) runs an approved Windows KCP arena for 5–120 minutes with 2–4 total players. In the PlaytestOps Test project, import the [runtime package’s arena soak sample](UnityPackages/com.playtestops.runtime/README.md#running-an-unattended-soak), then build the player through **Builds**. Select the build, player count, duration and activity seed under **Soak tests**. Once started, the session runs headlessly while the dashboard is closed. Open the run from history to see per-player CPU, memory, game latency, activity, errors, threshold findings and cleanup.
+**Soak tests** (`/Soaks`) runs an approved Windows KCP arena for 5–120 minutes with 2–4 total players. In the PlaytestOps Test project, import the [runtime package’s arena soak sample](UnityPackages/com.playtestops.runtime/README.md#running-an-unattended-soak), then build the player through **Builds**. Select the build, player count, duration and activity seed under **Soak tests**. Headless mode keeps running after you close the browser. Keep the dashboard process open. Open the run from history to see per-player CPU, memory, game latency, activity, errors, threshold findings and cleanup.
 
 When the dashboard is already reachable from another device, **Soak tests** also displays read-only history and live reports there. Starting and cancelling use the localhost dashboard.
 
 ### Investigating a soak run
 
-From the repository root, run `dotnet run --project PlaytestOps.Web --launch-profile http` and open [Soak tests](http://localhost:5282/Soaks). The development profile applies pending migrations to the configured SQLite database on startup.
+Open **Soak tests** in your current dashboard. The demo and your normal workspace have separate run histories.
 
 Open a report from **Soak tests → Recent runs** and choose a player in **Player timeline**. Click a spike or its peak button to move the playhead to that reading. Zoom into a shorter window to compare CPU, private and resident memory, GPU and game ping at the same instant. **Near playhead** shows timestamped logs for the selected player and shared run events. Clicking a log time moves the graphs back to that moment. The playback controls advance through the recorded telemetry and logs.
 
