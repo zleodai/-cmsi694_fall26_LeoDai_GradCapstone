@@ -89,9 +89,11 @@ internal static class ImportAndObservationChecks
                 await cleanup.Task.WaitAsync(token);
                 return true;
             }
+            var load = new LoadRequest("", "", [4], 5, 0, 4, 1, 39, new());
+            var soak = new SoakRequest("", "", 2, 10, 0, new() { SampleSeconds = 5 });
             Task<PipelineActionResult> Observe(Func<string, CancellationToken, Task<bool>> cancel, CancellationToken ct) =>
-                kind == "Load" ? PipelineMultiplayerObservation.LoadAsync(scopes, runId, [4], cancel, ct)
-                               : PipelineMultiplayerObservation.SoakAsync(scopes, runId, 10, 2, cancel, ct);
+                kind == "Load" ? PipelineMultiplayerObservation.LoadAsync(scopes, runId, load, cancel, ct)
+                               : PipelineMultiplayerObservation.SoakAsync(scopes, runId, soak, cancel, ct);
             // Simulate a lost admitted row: SingleAsync fails before any terminal state is observed.
             var observation = Observe(CancelAndWait, default);
             try
@@ -122,10 +124,60 @@ internal static class ImportAndObservationChecks
                     ElapsedSeconds = 600, ReportJson = """{"Players":[{"Errors":0},{"Errors":0}]}""" });
             await db.SaveChangesAsync();
             bool calledAfterRelease = false;
+            var legacy = await Observe((_, _) => Task.FromResult(calledAfterRelease = true), default);
+            Require(!legacy.Passed && !calledAfterRelease && legacy.ReportUrl == result.ReportUrl,
+                kind + " rejects a legacy pass without cancelling released players.");
+
+            if (kind == "Load") AddLoadEvidence(db, await db.LoadRuns.SingleAsync(row => row.Id == runId));
+            else AddSoakEvidence(db, await db.SoakRuns.SingleAsync(row => row.Id == runId));
+            await db.SaveChangesAsync();
             var passed = await Observe((_, _) => Task.FromResult(calledAfterRelease = true), default);
             Require(passed.Passed && !calledAfterRelease && passed.ReportUrl == result.ReportUrl,
                 kind + " accepts a completed report without cancelling released players.");
         }
+    }
+
+    private static void AddLoadEvidence(ApplicationDbContext db, LoadRun run)
+    {
+        var config = new LoadConfiguration([4], 5, 0, 4, 1, 39, new(), false);
+        run.ConfigurationJson = JsonSerializer.Serialize(config);
+        var measure = new LoadStageMeasurement(LoadMeasurement.EmptyReport(config).Stages.Single(), config);
+        for (int second = 0; second <= config.HoldSeconds; second++)
+        {
+            var time = DateTimeOffset.UnixEpoch.AddSeconds(second);
+            var players = Enumerable.Range(0, 4).Select(index => new LoadPlayerObservation(index, $"player-{index}",
+                index + 100, true, 1, 128L << 20, 128L << 20, 30 * second, second, 0, 0, index == 0 ? null : 20,
+                time, [], 0, 30 * second, index == 0 ? 60 : null, null) { TelemetryUtc = time }).ToArray();
+            var observation = new LoadObservation(4, 4, true, null, players);
+            measure.Add(observation, second);
+            db.LoadSamples.Add(new LoadSample { RunId = run.Id, Sequence = second, Target = 4, Phase = "Measuring",
+                ElapsedSeconds = second, Utc = time.UtcDateTime, ObservationsJson = JsonSerializer.Serialize(observation) });
+        }
+        run.ReportJson = JsonSerializer.Serialize(new LoadReport(4, 4, 4, null,
+            [measure.Evaluate(config.HoldSeconds, true) with { MeasurementStartedUtc = DateTime.UnixEpoch }], []));
+    }
+
+    private static void AddSoakEvidence(ApplicationDbContext db, SoakRun run)
+    {
+        run.PlayerCount = 2;
+        run.DurationMinutes = 10;
+        run.ThresholdsJson = new SoakThresholds { SampleSeconds = 5 }.ToJson();
+        var samples = new List<SoakSample>();
+        for (var index = 0; index < run.PlayerCount; index++)
+        {
+            db.SoakParticipants.Add(new SoakParticipant { RunId = run.Id, PlayerIndex = index,
+                InstanceId = $"player-{index}", CleanupOutcome = "Exited" });
+            for (int second = 0; second <= run.ElapsedSeconds; second += 5)
+            {
+                var time = DateTime.UnixEpoch.AddSeconds(second);
+                samples.Add(new SoakSample { RunId = run.Id, PlayerIndex = index, Sequence = second / 5,
+                    Utc = time, ElapsedSeconds = second, PrivateBytes = 128L << 20, CpuPercent = 1, ActivityCycles = second,
+                    AcceptedInputs = 30 * second, AuthoritativeShots = second, Errors = 0, Disconnects = 0, DroppedEvents = 0,
+                    GameRttMs = index == 0 ? null : 20, GameRttUtc = index == 0 ? null : time });
+            }
+        }
+        db.SoakSamples.AddRange(samples);
+        run.ReportJson = JsonSerializer.Serialize(SoakReport.Build(run, samples));
     }
 
     private static void Require(bool condition, string description)

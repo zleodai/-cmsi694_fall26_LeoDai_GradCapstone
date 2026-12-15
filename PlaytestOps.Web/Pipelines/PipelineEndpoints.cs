@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Streaming;
+using PlaytestOps.Web.Workloads;
 
 namespace PlaytestOps.Web.Pipelines;
 
@@ -31,7 +32,8 @@ internal static class PipelineEndpoints
                 .Select(r => new { r.Id, r.Name, r.BindingId, r.Branch, r.Enabled, steps = r.ReadPlan(), r.Cursor, r.ScanError });
             var runs = await db.Set<PipelineRunRecord>().AsNoTracking().OrderByDescending(r => r.CreatedUtc).Take(100)
                 .Select(r => new { r.Id, r.RuleId, r.RuleName, r.BindingId, r.Branch, r.Revision, r.Status, r.CreatedUtc, r.StartedUtc, r.FinishedUtc }).ToListAsync(ct);
-            return Results.Ok(new { bindings, rules, runs });
+            var profiles = await WorkloadProfiles.ListAsync(db, null, ct);
+            return Results.Ok(new { bindings, rules, runs, profiles });
         });
         routes.MapPost("/rules", (PipelineRuleInput input, ApplicationDbContext db, PipelineSettings settings,
             IPipelineSource source, CancellationToken ct) => Save(null, input, db, settings, source, ct));
@@ -46,7 +48,8 @@ internal static class PipelineEndpoints
                 var evidence = PipelineEvidence.Files(settings, id, s.Id).Select(name => new { name, url = PipelineEvidence.Url(id, s.Id, name) }).ToArray();
                 var definition = s.ReadStep();
                 return new { s.Id, s.Kind, s.Status, s.Message, reportUrl = s.ReportUrl ?? evidence.FirstOrDefault()?.url,
-                    evidence, s.BuildId, s.ExpectedTarget, s.TargetRevision, s.StartedUtc, s.FinishedUtc, definition.Target, definition.Filter };
+                    evidence, s.BuildId, s.ExpectedTarget, s.TargetRevision, s.StartedUtc, s.FinishedUtc,
+                    definition.Target, definition.Filter, definition.Profile };
             });
             return Results.Ok(new { r.Id, r.RuleId, r.RuleName, r.BindingId, r.BindingIdentity, r.Branch, r.Revision, r.Status, r.CreatedUtc,
                 r.StartedUtc, r.FinishedUtc, r.Message, steps });

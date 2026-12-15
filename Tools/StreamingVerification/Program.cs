@@ -44,6 +44,7 @@ builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connection));
 builder.Services.AddAntiforgery(options => options.HeaderName = StreamingProtocol.AntiforgeryHeader);
 builder.Services.AddBuildStreaming();
+StorageContentionChecks.Register(builder.Services);
 await using var app = builder.Build();
 app.UseWebSockets(); app.MapBuildStreaming();
 app.MapGet("/test-token", (HttpContext context, IAntiforgery anti) => Results.Ok(new { token = anti.GetAndStoreTokens(context).RequestToken }));

@@ -28,8 +28,7 @@ public sealed class LoadCoordinator(IServiceScopeFactory scopes, StreamingSuperv
     {
         if (!Guid.TryParseExact(request.RequestKey, "N", out _) || !Guid.TryParseExact(request.BuildId, "N", out _))
             return new(null, "Select an approved build and refresh the form before starting.", 400);
-        var configuration = new LoadConfiguration(request.Targets, request.HoldSeconds, request.SettleSeconds,
-            request.JoinBatchSize, request.JoinIntervalSeconds, request.Seed, request.Thresholds, request.GraphicsEnabled);
+        var configuration = request.ToConfiguration();
         if (configuration.ValidationError() is { } error) return new(null, error, 400);
         var configurationJson = JsonSerializer.Serialize(configuration);
 

@@ -316,6 +316,7 @@ internal static class MultistreamChecks
         check(loadWithoutCapability.StatusCode == 400, "KCP soak capability does not approve a load run");
         await Marker(true, true, loadMaxPlayers: 64);
         check(StreamingArtifactValidator.LoadPlayerLimit(build) == 64, "approved load marker advertises an explicit capacity above 32");
+        await StorageContentionChecks.Verify(supervisor, build.Id, address, scratch, check);
         LoadRunnerChecks.VerifyStageCoverage(check);
         await LoadRunnerChecks.VerifyGroup(supervisor, build.Id, address, scratch, check);
 

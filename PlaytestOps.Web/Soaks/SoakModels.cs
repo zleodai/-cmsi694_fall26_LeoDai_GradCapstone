@@ -90,6 +90,7 @@ public sealed record SoakThresholds
     public int AllowedErrors { get; init; }
     public int AllowedDisconnects { get; init; }
     public double MinimumCoveragePercent { get; init; } = 90;
+    public double MinimumInputsPerSecond { get; init; } = 10;
 
     public string ToJson() => JsonSerializer.Serialize(this);
 
@@ -113,6 +114,8 @@ public sealed record SoakThresholds
             !double.IsFinite(MinimumCoveragePercent) || MinimumCoveragePercent is <= 0 or > 100)
             return "CPU and minimum coverage must be valid percentages, with positive minimum coverage.";
         if (AllowedErrors < 0 || AllowedDisconnects < 0) return "Event limits must be nonnegative.";
+        if (!double.IsFinite(MinimumInputsPerSecond) || MinimumInputsPerSecond <= 0)
+            return "Minimum accepted inputs per second must be a positive number.";
         return null;
     }
 }

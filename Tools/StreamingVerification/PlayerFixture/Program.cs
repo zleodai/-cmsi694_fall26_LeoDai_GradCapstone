@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using PlaytestOps.RuntimeStreaming;
 
 // Disposable native-process signaling fixture. It has no Unity, WebRTC or input implementation.
 // The production supervisor still validates and launches its pinned temporary build normally.
@@ -52,44 +53,62 @@ if (arena is { } game)
 }
 var heartbeat = Task.Run(async () =>
 {
+    try
+    {
+        while (!deadline.IsCancellationRequested)
+        {
+            await Task.Delay(500, deadline.Token);
+            await Send("runtime.heartbeat");
+        }
+    }
+    catch (Exception ex) when (ex is OperationCanceledException or WebSocketException) { }
+});
+// The real player publishes through the bounded writer independently of signaling.
+// Keep synthetic control files and all disk access off the heartbeat path as well.
+var fixtureCommands = Task.Run(async () =>
+{
     var cycle = 0;
+    var writer = simulateSoak && storage != null ? new ArenaSampleWriter(storage) : null;
     try
     {
         while (!deadline.IsCancellationRequested)
         {
             await Task.Delay(500, deadline.Token);
             if (storage is not null && File.Exists(Path.Combine(storage, "exit-now"))) Environment.Exit(17);
-            if (simulateSoak && storage != null && arena is { } simulation)
+            if (writer != null && storage != null && arena is { } simulation)
             {
                 if (File.Exists(Path.Combine(storage, "soak-start"))) cycle++;
                 var now = DateTimeOffset.UtcNow;
                 var fault = File.Exists(Path.Combine(storage, "fixture-error"));
                 var departure = File.Exists(Path.Combine(storage, "fixture-disconnect"));
+                // Healthy soak control. Match the KCP arena's roughly 30 confirmed inputs/s.
+                // Five inputs per 500 ms heartbeat fell below the 10/s floor as soon as I/O added jitter.
+                const int inputsPerSample = 15;
                 var sample = new { groupId = simulation.GetProperty("groupId").GetString(), sessionId, instanceId, utc = now,
-                    ready = true, connected = !departure, cycles = cycle, acceptedInputs = cycle * 5, shots = cycle,
+                    ready = true, connected = !departure, cycles = cycle, acceptedInputs = cycle * inputsPerSample, shots = cycle,
                     checkpointHash = cycle + 38, errors = fault ? 1 : 0, disconnects = departure ? 1 : 0,
                     lastError = fault ? "tagged fixture error" : "", lastDisconnect = departure ? "Fixture client 1" : "",
                     hasRtt = role == "client", rttMs = 32, rttUtc = now, droppedEvents = 0 };
-                var pending = Path.Combine(storage, "soak-state.pending");
-                try
-                {
-                    await File.WriteAllTextAsync(pending, JsonSerializer.Serialize(sample), deadline.Token);
-                    File.Move(pending, Path.Combine(storage, "soak-state.json"), true);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Windows can deny replacing a busy destination. Retry telemetry next
-                    // tick so that a file conflict cannot disable the signaling heartbeat.
-                }
+                writer.Publish(JsonSerializer.Serialize(sample));
             }
             if (storage is not null && File.Exists(Path.Combine(storage, "cursor-command.json")))
             {
                 var path = Path.Combine(storage, "cursor-command.json");
-                using var command = JsonDocument.Parse(await File.ReadAllTextAsync(path, deadline.Token));
-                File.Delete(path);
-                await Send("runtime.cursor", command.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => (object?)property.Value.Clone()));
+                Dictionary<string, object?> fields;
+                try
+                {
+                    using var command = JsonDocument.Parse(await File.ReadAllTextAsync(path, deadline.Token));
+                    fields = command.RootElement.EnumerateObject().ToDictionary(property => property.Name, property => (object?)property.Value.Clone());
+                    File.Delete(path);
+                }
+                catch (Exception ex) when (ex is IOException or JsonException)
+                {
+                    // The fixture controller may still be writing this file. Retry on the next
+                    // tick instead of losing the command loop while the heartbeat stays healthy.
+                    continue;
+                }
+                await Send("runtime.cursor", fields);
             }
-            await Send("runtime.heartbeat");
         }
     }
     catch (Exception ex) when (ex is OperationCanceledException or WebSocketException) { }
@@ -131,5 +150,5 @@ try
 finally
 {
     deadline.Cancel();
-    await heartbeat;
+    await Task.WhenAll(heartbeat, fixtureCommands);
 }

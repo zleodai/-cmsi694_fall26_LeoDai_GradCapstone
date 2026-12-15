@@ -31,7 +31,11 @@ public sealed class LoadSample
 
 public sealed record LoadRequest(string RequestKey, string BuildId, int[] Targets, int HoldSeconds,
     int SettleSeconds, int JoinBatchSize, int JoinIntervalSeconds, int Seed, LoadThresholds Thresholds,
-    bool GraphicsEnabled = false);
+    bool GraphicsEnabled = false)
+{
+    internal LoadConfiguration ToConfiguration() => new(Targets, HoldSeconds, SettleSeconds,
+        JoinBatchSize, JoinIntervalSeconds, Seed, Thresholds, GraphicsEnabled);
+}
 
 public sealed record LoadStartResult(string? RunId, string? Error, int Status = 200);
 
@@ -64,6 +68,9 @@ public sealed record LoadThresholds
     public int AllowedErrors { get; init; }
     public int MinimumInputs { get; init; } = 1;
     public int MinimumShots { get; init; } = 1;
+    public double MinimumInputsPerSecond { get; init; } = 15;
+    public double MinimumAcceptancePercent { get; init; } = 95;
+    public int MinimumServerTickRate { get; init; } = 45;
     public const double MinimumCoveragePercent = 90;
 
     public string? ValidationError() => !double.IsFinite(CpuPercent) || CpuPercent is <= 0 or > 100 ||
@@ -71,7 +78,10 @@ public sealed record LoadThresholds
         !double.IsFinite(ClientP95RttMs) || ClientP95RttMs <= 0 ||
         AllowedErrors < 0 || MinimumInputs < 1 || MinimumShots < 0
         ? "Use positive finite resource and latency limits, positive minimum input count and nonnegative error/shot counts."
-        : null;
+        : !double.IsFinite(MinimumInputsPerSecond) || MinimumInputsPerSecond <= 0 ||
+          !double.IsFinite(MinimumAcceptancePercent) || MinimumAcceptancePercent is <= 0 or > 100 || MinimumServerTickRate < 1
+            ? "Set positive inputs per second, a server tick floor of at least 1 Hz and input acceptance above 0% through 100%."
+            : null;
 }
 
 public sealed record LoadReport(int HighestConnected, int HighestSustained, int HighestPassing,
@@ -92,6 +102,38 @@ public sealed record LoadStageResult(int Target, string Phase, int Connected, in
     public double MeasuredPlayerMinutes { get; init; }
     public double? ErrorsPerPlayerMinute { get; init; }
     public DateTime? MeasurementStartedUtc { get; init; }
+    // Missing from archived reports. Never infer a modern performance pass from an old roster-only verdict.
+    public LoadPerformance? Performance { get; init; }
+
+    public bool HasPerformanceEvidence() =>
+        Performance is { PolicyVersion: LoadPerformance.CurrentPolicy, Players: { } players,
+            TickCoveragePercent: >= LoadThresholds.MinimumCoveragePercent and <= 100, LowestWindowTickRate: > 0,
+            LowestTickWindowEnd: > 0 } && Phase == "Measured" &&
+        Target >= 2 && players.Length == Target && Active == Target && Connected == Target &&
+        CoveragePercent is >= LoadThresholds.MinimumCoveragePercent and <= 100 && MeasuredSeconds >= LoadPerformance.WindowSeconds &&
+        HostCpuPercent is >= 0 and <= 100 && HostPrivateMiB >= 0 && WorstClientP95RttMs >= 0 &&
+        AcceptedInputsPerSecond > 0 && AttemptedInputsPerSecond > 0 &&
+        players.All(p => p is { Issue: null, InputsPerSecond: > 0, AttemptsPerSecond: > 0, AcceptancePercent: > 0 and <= 100,
+            LowestWindowInputsPerSecond: > 0, LowestWindowAcceptancePercent: > 0 and <= 100,
+            CoveragePercent: >= LoadThresholds.MinimumCoveragePercent and <= 100,
+            LongestGapSeconds: >= 0 and <= LoadPerformance.WindowSeconds } && (p.Index == 0 || p.P95RttMs >= 0)) &&
+        players.Select(p => p.Index).Order().SequenceEqual(Enumerable.Range(0, Target));
+}
+
+public sealed record LoadPerformance(int PolicyVersion, double TickCoveragePercent, double? LowestWindowTickRate,
+    double? LowestTickWindowEnd, LoadPlayerPerformance[] Players)
+{
+    public const int CurrentPolicy = 2;
+    public const int WindowSeconds = 5;
+    public double? MinimumAvailableRamMiB { get; init; }
+    public double? MinimumAvailableCommitMiB { get; init; }
+}
+
+public sealed record LoadPlayerPerformance(int Index, double CoveragePercent, double? InputsPerSecond,
+    double? AcceptancePercent, double? LowestWindowInputsPerSecond, double? LowestWindowAcceptancePercent,
+    double? P95RttMs, double LongestGapSeconds, string? Issue)
+{
+    public double? AttemptsPerSecond { get; init; }
 }
 
 public sealed record LoadParticipantResult(int Index, string InstanceId, string Role, int? ProcessId,

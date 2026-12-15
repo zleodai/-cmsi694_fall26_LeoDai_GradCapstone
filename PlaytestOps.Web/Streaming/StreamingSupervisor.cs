@@ -251,13 +251,18 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
                 if (soakSeed.HasValue) g.Job = new SoakProcessJob();
                 if (g.Profile == "arena-kcp") g.Port = AllocatePort();
                 for (var index = 0; index < request.InstanceCount; index++)
+                {
+                    ct.ThrowIfCancellationRequested();
                     g.Sessions.Add(ReservePlayer(g, request, origin, index,
                         request.LaunchProfile == "arena-steam" && index > 0 ? sandboxes[index - 1] : null));
+                }
+                ct.ThrowIfCancellationRequested();
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SocketException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SocketException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
             {
                 foreach (var s in g.Sessions) { s.LatencyRelay?.Dispose(); s.Child?.Dispose(); s.Audit?.Dispose(); }
                 artifact.Dispose(); g.StartupCancellation.Dispose(); g.Job?.Dispose();
+                if (ex is OperationCanceledException) throw;
                 return new(null, "Streaming ownership history could not be created. No player was started.", 409);
             }
             lock (gate)
@@ -496,7 +501,9 @@ public sealed partial class StreamingSupervisor(StreamingArtifactValidator artif
         {
             await Task.WhenAll(g.Sessions.Select(async session =>
             {
+                session.Audit?.Dispose();
                 if (session.LatencyRelay is not null) await session.LatencyRelay.DisposeAsync();
+                if (session.Audit is { } audit) await audit.Completion;
             }));
         }
         finally { if (job is not null) await job.FinishAsync(); }

@@ -15,9 +15,19 @@ public sealed record SoakGameSnapshot(DateTimeOffset Utc, bool Ready, bool Conne
     int DroppedEvents, string? LastDisconnect, DateTimeOffset? RttUtc, uint? CheckpointHash, int? PlayerCount = null,
     int? AttemptedInputs = null, int? ServerTickRate = null, double? ServerNetworkUpdateMs = null);
 
+internal class UnattendedPlayerFiles
+{
+    internal virtual Stream OpenSnapshot(string directory) => new FileStream(
+        Path.Combine(directory, "soak-state.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    internal virtual void ReleaseActivity(string directory, string id) =>
+        File.WriteAllText(Path.Combine(directory, "soak-start"), id);
+}
+
 public sealed partial class StreamingSupervisor
 {
     public const string SoakProfile = "arena-soak-v1";
+    internal UnattendedPlayerFiles PlayerFiles { get; init; } = new();
 
     public Task<StreamingResult> StartSoakAsync(string runId, string buildId, int playerCount, int seed, string origin, CancellationToken ct, bool graphicsEnabled = false)
     {
@@ -26,24 +36,119 @@ public sealed partial class StreamingSupervisor
         return StartGroupAsync(new(buildId, 640, 360, InstanceCount: playerCount, LaunchProfile: "arena-kcp"), origin, runId, seed, ct, graphicsEnabled);
     }
 
-    public SoakGroupSnapshot? ReadSoak(string runId)
+    public SoakGroupSnapshot? ReadSoak(string runId) => ReadUnattended(runId, load: false);
+
+    public bool BeginSoakActivity(string runId) => BeginActivity(runId, load: false);
+
+    // Capture only stable identity under the signaling lock. A stalled disk or process
+    // sample must never prevent the runtime handler from accepting heartbeats.
+    private sealed class PlayerSample(Session session)
     {
-        lock (gate) return group is { SoakSeed: not null, LoadPeakPlayerCount: null } active && active.Id == runId ? SoakView(active) : null;
+        public readonly string RunId = session.Group.Id;
+        public readonly string SessionId = session.Id;
+        public readonly string InstanceId = session.InstanceId;
+        public readonly int Index = session.Index;
+        public readonly string StoragePath = session.StoragePath;
+        public readonly bool Load = session.Group.LoadPeakPlayerCount.HasValue;
+        public readonly bool Exited = session.Exited;
+        public readonly IStreamingOwnedProcess? Child = session.Child;
+        public SoakGameSnapshot? Telemetry;
+        public (long PrivateBytes, long WorkingSetBytes, double TotalCpuSeconds)? Resources;
+
+        public bool Matches(Session current) => ReferenceEquals(session, current) && current.Id == SessionId &&
+            current.InstanceId == InstanceId && current.Index == Index && ReferenceEquals(current.Child, Child) &&
+            current.Exited == Exited;
     }
 
-    public bool BeginSoakActivity(string runId)
+    private static bool Fresh(DateTimeOffset utc, DateTimeOffset now) => (now - utc).TotalSeconds is >= -1 and <= 5;
+
+    private SoakGroupSnapshot? ReadUnattended(string runId, bool load)
     {
+        Group active;
+        PlayerSample[] samples;
         lock (gate)
         {
-            if (group is not { SoakSeed: not null, LoadPeakPlayerCount: null, Stopping: false } active || active.Id != runId) return false;
-            if (active.ActivityStarted) return true;
-            if (active.Sessions.Any(session => !session.Ready || !session.GameReady || session.Exited ||
-                ReadSoakGame(session) is not { Ready: true, Connected: true })) return false;
-            foreach (var player in active.Sessions)
-                File.WriteAllText(Path.Combine(player.StoragePath, "soak-start"), active.Id);
-            active.ActivityStarted = true;
-            return true;
+            if (group is not { SoakSeed: not null } owner || owner.Id != runId || owner.LoadPeakPlayerCount.HasValue != load)
+                return null;
+            active = owner;
+            samples = active.Sessions.Select(player => new PlayerSample(player)).ToArray();
         }
+        foreach (var sample in samples)
+        {
+            if (!sample.Exited && sample.Child is StreamingOwnedProcess child)
+            {
+                try { sample.Resources = child.ReadResources(); }
+                // Exit/disposal may win the race. Never look up a replacement process by PID.
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
+            }
+            sample.Telemetry = ReadSoakGame(sample);
+        }
+        lock (gate) return ReferenceEquals(group, active) ? SoakView(active, samples) : null;
+    }
+
+    // Readiness can be revoked while storage is being sampled, before the
+    // exit observer has had time to stop the rest of the group.
+    private static bool ReadyToStart(Session player) =>
+        player.Ready && player.GameReady && !player.Exited && !player.Stopping && player.State != "Failed";
+
+    private bool BeginActivity(string runId, bool load)
+    {
+        Group active;
+        PlayerSample[] samples;
+        lock (gate)
+        {
+            if (group is not { SoakSeed: not null, Stopping: false, Failure: null } owner ||
+                owner.Id != runId || owner.LoadPeakPlayerCount.HasValue != load || shuttingDown) return false;
+            if ((load && !owner.Startup.IsCompletedSuccessfully) || !owner.Sessions.All(ReadyToStart)) return false;
+            if (!load && owner.ActivityStarted) return true;
+            active = owner;
+            samples = active.Sessions.Select(player => new PlayerSample(player)).ToArray();
+        }
+        foreach (var sample in samples)
+        {
+            sample.Telemetry = ReadSoakGame(sample);
+            if (sample.Telemetry is not { Ready: true, Connected: true } ||
+                load && sample.Index == 0 && sample.Telemetry.PlayerCount != samples.Length) return false;
+        }
+
+        // Serialize publishing against explicit stop/replacement and batch admission. Reads
+        // above hold neither lock, so a slow read cannot prevent cancellation or shutdown.
+        if (!lifecycle.Wait(0)) return false;
+        try
+        {
+            bool Current()
+            {
+                if (!ReferenceEquals(group, active) || active.Stopping || shuttingDown || active.Failure != null ||
+                    active.Sessions.Count != samples.Length) return false;
+                var now = DateTimeOffset.UtcNow;
+                return samples.All(p => p.Matches(active.Sessions[p.Index]) && ReadyToStart(active.Sessions[p.Index]) &&
+                    Fresh(p.Telemetry!.Utc, now));
+            }
+            lock (gate)
+            {
+                if (!Current()) return false;
+                if (!load && active.ActivityStarted) return true;
+            }
+            foreach (var sample in samples)
+            {
+                lock (gate)
+                {
+                    var player = active.Sessions[sample.Index];
+                    if (active.Stopping || shuttingDown || active.Failure != null || !sample.Matches(player) ||
+                        !ReadyToStart(player) || !Fresh(sample.Telemetry!.Utc, DateTimeOffset.UtcNow)) return false;
+                    if (load && player.LoadActivityReleased) continue;
+                }
+                PlayerFiles.ReleaseActivity(sample.StoragePath, runId);
+            }
+            lock (gate)
+            {
+                if (!Current()) return false;
+                if (load) foreach (var player in active.Sessions) player.LoadActivityReleased = true;
+                else active.ActivityStarted = true;
+                return true;
+            }
+        }
+        finally { lifecycle.Release(); }
     }
 
     public Task<SoakGroupSnapshot?> StopSoakAsync(string runId, CancellationToken ct) => StopUnattendedAsync(runId, false, ct);
@@ -84,7 +189,9 @@ public sealed partial class StreamingSupervisor
             }
             lock (gate)
             {
-                var receipt = SoakView(active);
+                // A cleanup receipt needs the final ownership, logs and exits. Reopening the
+                // stopped players' telemetry files would delay releasing the lifecycle lock.
+                var receipt = SoakView(active, []);
                 active.SoakReleased = receipt.ResourcesReleased;
                 return receipt;
             }
@@ -92,40 +199,41 @@ public sealed partial class StreamingSupervisor
         finally { lifecycle.Release(); }
     }
 
-    // Called under gate. Identity comes from the retained launch handle. Missing and stale
-    // game observations are represented separately from real zeroes.
-    private static SoakGroupSnapshot SoakView(Group g)
+    // Called under gate. A child can launch, exit or join while the samples are being read.
+    // Return its current lifecycle and logs without attributing another process's readings.
+    private static SoakGroupSnapshot SoakView(Group g, PlayerSample[] samples)
     {
+        var now = DateTimeOffset.UtcNow;
         var players = new List<SoakPlayerSnapshot>(g.Sessions.Count);
         foreach (var session in g.Sessions)
         {
-            (long PrivateBytes, long WorkingSetBytes, double TotalCpuSeconds)? resources = null;
-            if (!session.Exited && session.Child is StreamingOwnedProcess child)
-            {
-                try { resources = child.ReadResources(); }
-                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
-            }
+            var sample = samples.ElementAtOrDefault(session.Index);
+            if (sample != null && !sample.Matches(session)) sample = null;
+            var resources = sample?.Resources;
+            var telemetry = sample?.Telemetry;
+            if (telemetry != null && !Fresh(telemetry.Utc, now)) telemetry = null;
+            else if (telemetry?.RttUtc is { } pong && !Fresh(pong, now))
+                telemetry = telemetry with { RttMs = null, RttUtc = null };
             players.Add(new(session.InstanceId, session.Index, session.Role, session.ProcessId, session.ProcessStartedUtc,
-                session.Exited, session.ExitCode, resources?.PrivateBytes, resources?.TotalCpuSeconds, ReadSoakGame(session),
+                session.Exited, session.ExitCode, resources?.PrivateBytes, resources?.TotalCpuSeconds, telemetry,
                 resources?.WorkingSetBytes, session.Logs.ToArray()));
         }
         return new(g.Id, g.Completion.IsCompletedSuccessfully, g.Failure, players);
     }
 
-    private static SoakGameSnapshot? ReadSoakGame(Session session)
+    private SoakGameSnapshot? ReadSoakGame(PlayerSample session)
     {
         try
         {
             var path = Path.Combine(session.StoragePath, "soak-state.json");
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = PlayerFiles.OpenSnapshot(session.StoragePath);
             if (stream.Length is <= 0 or > 65536) return null;
             using var json = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 4 });
             var m = json.RootElement;
-            if (m.GetProperty("groupId").GetString() != session.Group.Id || m.GetProperty("sessionId").GetString() != session.Id ||
+            if (m.GetProperty("groupId").GetString() != session.RunId || m.GetProperty("sessionId").GetString() != session.SessionId ||
                 m.GetProperty("instanceId").GetString() != session.InstanceId || !m.GetProperty("utc").TryGetDateTimeOffset(out var utc)) return null;
-            var age = DateTimeOffset.UtcNow - utc;
-            if (age > TimeSpan.FromSeconds(5) || age < TimeSpan.FromSeconds(-1)) return null;
+            if (!Fresh(utc, DateTimeOffset.UtcNow)) return null;
             var accepted = m.GetProperty("acceptedInputs").GetInt64();
             var shots = m.GetProperty("shots").GetInt64();
             if (accepted < 0 || shots < 0) return null;
@@ -143,7 +251,7 @@ public sealed partial class StreamingSupervisor
             uint? checkpoint = m.TryGetProperty("checkpointHash", out var hash) && hash.TryGetUInt32(out var value) ? value : null;
             int? playerCount = m.TryGetProperty("playerCount", out var roster) && roster.ValueKind == JsonValueKind.Number &&
                 roster.TryGetInt32(out var observedCount) && observedCount >= 0 ? observedCount : null;
-            var load = session.Group.LoadPeakPlayerCount.HasValue;
+            var load = session.Load;
             double? updateDuration = load && session.Index == 0 && m.TryGetProperty("serverNetworkUpdateMs", out var update) &&
                 update.ValueKind == JsonValueKind.Number && update.TryGetDouble(out var duration) && double.IsFinite(duration) && duration >= 0
                 ? duration : null;

@@ -16,76 +16,104 @@ public sealed partial class StreamingSupervisor
     public async Task<StreamingResult> AddLoadPlayersAsync(string runId, int targetPlayerCount, CancellationToken ct)
     {
         await lifecycle.WaitAsync(ct);
+        var newcomers = new List<Session>();
+        Group? admitted = null;
         try
         {
+            Group active;
+            Session host;
+            int currentCount;
             lock (gate)
             {
-                if (group is not { LoadPeakPlayerCount: { } peak } active || active.Id != runId)
+                if (group is not { LoadPeakPlayerCount: { } peak } owner || owner.Id != runId)
                     return new(null, "The owned load run is unavailable.", 404);
+                active = owner;
                 if (shuttingDown || active.Stopping || active.Failure is not null)
                     return new(null, active.Failure ?? "The load run is stopping.", 409);
-                var host = active.Sessions[0];
-                var currentCount = active.Sessions.Count;
+                host = active.Sessions[0];
+                currentCount = active.Sessions.Count;
                 if (targetPlayerCount < currentCount || targetPlayerCount > peak)
                     return new(null, "The next player count must be within the load run's approved ramp.", 400);
                 if (targetPlayerCount == currentCount) return new(View(host), null);
-                if (!active.Startup.IsCompletedSuccessfully || active.Sessions.Any(player => player.Exited || !player.LoadActivityReleased))
+                if (!active.Startup.IsCompletedSuccessfully || active.Sessions.Any(player => !ReadyToStart(player) || !player.LoadActivityReleased))
                     return new(null, "Wait for the current players to reach gameplay before adding another batch.", 409);
+            }
 
-                var request = new StreamingStartRequest(host.BuildId, host.Width, host.Height, InstanceCount: targetPlayerCount,
-                    LaunchProfile: "arena-kcp");
-                var newcomers = new List<Session>();
-                try
+            // Creating private directories and audit files can stall on a busy drive. The
+            // sessions stay private until we revalidate ownership and publish the whole batch.
+            var request = new StreamingStartRequest(host.BuildId, host.Width, host.Height, InstanceCount: targetPlayerCount,
+                LaunchProfile: "arena-kcp");
+            try
+            {
+                for (var index = currentCount; index < targetPlayerCount; index++)
                 {
-                    for (var index = currentCount; index < targetPlayerCount; index++)
-                        newcomers.Add(ReservePlayer(active, request, host.Origin, index));
+                    ct.ThrowIfCancellationRequested();
+                    newcomers.Add(ReservePlayer(active, request, host.Origin, index));
                 }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                lock (gate)
                 {
-                    foreach (var player in newcomers) player.Audit?.Dispose();
-                    active.Failure = "Could not reserve private storage for the next load batch.";
+                    active.Failure ??= "Could not reserve private storage for the next load batch.";
                     return new(View(host), active.Failure, 409);
                 }
+            }
 
+            ct.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (shuttingDown || !ReferenceEquals(active, group) || active.Stopping || active.Failure != null ||
+                    active.Sessions.Count != currentCount || !active.Sessions.All(ReadyToStart))
+                    return new(View(host), active.Failure ?? "The load run stopped during batch preparation.", 409);
                 active.Sessions.AddRange(newcomers);
-                foreach (var player in newcomers)
+                admitted = active;
+            }
+
+            // Keep each launch atomic with respect to the exit watcher, but let the existing
+            // players process heartbeats between launches.
+            foreach (var player in newcomers)
+            {
+                ct.ThrowIfCancellationRequested();
+                lock (gate)
                 {
+                    if (shuttingDown || active.Stopping || active.Failure != null ||
+                        active.Sessions.Any(peer => peer.Exited || peer.Stopping || peer.State == "Failed"))
+                        return new(View(host), active.Failure ?? "The load run is stopping.", 409);
                     LaunchChild(player);
                     if (player.State != "Failed") continue;
                     active.Failure = $"Could not launch load player {player.Index + 1}: {player.Message}";
                     return new(View(host), active.Failure, 409);
                 }
-                return new(View(host), null);
             }
+            ct.ThrowIfCancellationRequested();
+            lock (gate) return new(View(host), null);
         }
-        finally { lifecycle.Release(); }
-    }
-
-    public SoakGroupSnapshot? ReadLoad(string runId)
-    {
-        lock (gate) return group is { LoadPeakPlayerCount: not null } active && active.Id == runId ? SoakView(active) : null;
-    }
-
-    // One readiness barrier per batch. The host's game adapter counts server-owned avatars.
-    // Existing participants keep their marker and continue working throughout the ramp.
-    public bool BeginLoadActivity(string runId)
-    {
-        lock (gate)
+        catch (OperationCanceledException) when (admitted != null && ct.IsCancellationRequested)
         {
-            if (group is not { LoadPeakPlayerCount: not null, Stopping: false, Failure: null } active || active.Id != runId)
-                return false;
-            if (!active.Startup.IsCompletedSuccessfully || active.Sessions.Any(player => player.Exited || !player.Ready || !player.GameReady)) return false;
-            var host = ReadSoakGame(active.Sessions[0]);
-            if (host is not { Ready: true, Connected: true } || host.PlayerCount != active.Sessions.Count) return false;
-            if (active.Sessions.Skip(1).Any(player => ReadSoakGame(player) is not { Ready: true, Connected: true })) return false;
-            foreach (var player in active.Sessions.Where(player => !player.LoadActivityReleased))
+            // The roster is already visible. Stop both launched and reserved
+            // members before propagating cancellation to the coordinator,
+            // which retains the build pin until it has recorded cleanup.
+            await StopChildrenAsync(admitted, null);
+            throw;
+        }
+        finally
+        {
+            try
             {
-                File.WriteAllText(Path.Combine(player.StoragePath, "soak-start"), active.Id);
-                player.LoadActivityReleased = true;
+                if (admitted == null)
+                    foreach (var player in newcomers) player.Audit?.Dispose();
             }
-            return true;
+            finally { lifecycle.Release(); }
+            if (admitted == null)
+                await Task.WhenAll(newcomers.Select(player => player.Audit?.Completion ?? Task.CompletedTask));
         }
     }
+
+    public SoakGroupSnapshot? ReadLoad(string runId) => ReadUnattended(runId, load: true);
+
+    // Existing participants keep their activity marker throughout the ramp.
+    public bool BeginLoadActivity(string runId) => BeginActivity(runId, load: true);
 
     public Task<SoakGroupSnapshot?> StopLoadAsync(string runId, CancellationToken ct) => StopUnattendedAsync(runId, true, ct);
 

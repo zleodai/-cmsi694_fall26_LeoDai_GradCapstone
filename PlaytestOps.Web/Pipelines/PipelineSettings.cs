@@ -59,6 +59,13 @@ public sealed class PipelineSettings
                 return $"Enter a {s.Kind} test filter without a leading hyphen or double quotes.";
             if (s.Kind == "Build") built = true;
             if (s.Kind is "Load" or "Soak" && !built) return "Add a build before a load or soak step.";
+            if (s.Profile is { } profile)
+            {
+                if (profile.ValidationError(s.Kind) is { } error) return error;
+                if (s.Players is null || !s.Players.SequenceEqual(profile.Players) ||
+                    (profile.Soak is { } soak && soak.DurationMinutes != s.Minutes))
+                    return "Player counts and duration must match the selected workload profile.";
+            }
             if (s.Kind == "Load" && s.Players != null && (s.Players.Length == 0 || s.Players[0] < 2 || s.Players.Zip(s.Players.Skip(1)).Any(p => p.First >= p.Second)))
                 return "Choose increasing load waves starting with at least two players.";
             if (s.Kind == "Soak" && (s.Minutes is < 5 or > 120 || s.Players != null && s.Players is not [>= 2 and <= 4]))

@@ -11,6 +11,7 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
     private readonly Dictionary<int, SoakParticipant> roster = [];
     private readonly Dictionary<int, (double Cpu, double Time)> previousCpu = [];
     private readonly Dictionary<int, DateTimeOffset> lastRtt = [];
+    private readonly Dictionary<int, DateTimeOffset> lastTelemetry = [];
     private readonly Dictionary<int, (int Errors, int Disconnects)> counts = [];
     private readonly SoakPlayerLogCapture logCapture = new();
     private int sequence, eventSequence;
@@ -125,12 +126,17 @@ internal sealed class SoakMeasurement(ApplicationDbContext db, SoakRun run, Stre
                     ((run.ElapsedSeconds - before.Time) * Environment.ProcessorCount), 0, 100);
             previousCpu[player.Index] = (cpu, run.ElapsedSeconds);
         }
-        if (player.Telemetry is { } game)
+        if (player.Telemetry is { } game && (!lastTelemetry.TryGetValue(player.Index, out var priorStamp) || game.Utc > priorStamp))
         {
-            sample.ActivityCycles = game.Cycles;
-            sample.CheckpointHash = game.CheckpointHash;
-            sample.AcceptedInputs = game.AcceptedInputs;
-            sample.AuthoritativeShots = game.Shots;
+            lastTelemetry[player.Index] = game.Utc;
+            // Keep failures even if a player drops, but do not credit stale or disconnected gameplay.
+            if (game.Ready && game.Connected)
+            {
+                sample.ActivityCycles = game.Cycles;
+                sample.CheckpointHash = game.CheckpointHash;
+                sample.AcceptedInputs = game.AcceptedInputs;
+                sample.AuthoritativeShots = game.Shots;
+            }
             sample.Errors = game.Errors;
             sample.Disconnects = game.Disconnects;
             sample.DroppedEvents = game.DroppedEvents;
