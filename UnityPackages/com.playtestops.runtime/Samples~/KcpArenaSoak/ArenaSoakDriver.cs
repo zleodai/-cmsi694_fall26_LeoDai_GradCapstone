@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using Mirror;
 using PlaytestOps.Arena;
 using PlaytestOps.RuntimeStreaming;
@@ -32,14 +31,14 @@ namespace PlaytestOps.Samples.Soak
 
         const int PhaseTicks = 18;
         const int CycleTicks = PhaseTicks * 4;
-        static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
         readonly Observation observation = new Observation();
         readonly Dictionary<int, string> namesByConnection = new Dictionary<int, string>();
         Configuration config;
         ArenaPlayer localPlayer;
         bool activityStarted, observingDisconnects;
         double nextSnapshot, lastPongTime = double.NegativeInfinity;
-        string barrierPath, snapshotPath, temporaryPath;
+        string barrierPath;
+        ArenaSampleWriter writer;
         int tick;
         uint randomState;
         Vector2 move, look;
@@ -78,8 +77,7 @@ namespace PlaytestOps.Samples.Soak
         {
             config = value;
             barrierPath = Path.Combine(value.storagePath, "soak-start");
-            snapshotPath = Path.Combine(value.storagePath, "soak-state.json");
-            temporaryPath = Path.Combine(value.storagePath, "soak-state.pending");
+            writer = new ArenaSampleWriter(value.storagePath);
             observation.groupId = value.groupId;
             observation.sessionId = value.sessionId;
             observation.instanceId = value.instanceId;
@@ -187,13 +185,7 @@ namespace PlaytestOps.Samples.Soak
         void WriteSnapshot()
         {
             observation.utc = DateTime.UtcNow.ToString("O");
-            try
-            {
-                File.WriteAllText(temporaryPath, JsonUtility.ToJson(observation), Utf8);
-                if (File.Exists(snapshotPath)) File.Replace(temporaryPath, snapshotPath, null);
-                else File.Move(temporaryPath, snapshotPath);
-            }
-            catch (IOException) { /* Readers use the previous complete observation until the next sample. */ }
+            writer.Publish(JsonUtility.ToJson(observation));
         }
 
         void OnDestroy()

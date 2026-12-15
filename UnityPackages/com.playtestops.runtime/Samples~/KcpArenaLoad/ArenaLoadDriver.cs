@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Net;
-using System.Text;
 using Mirror;
 using PlaytestOps.Arena;
 using PlaytestOps.RuntimeStreaming;
@@ -31,12 +30,12 @@ namespace PlaytestOps.Samples.Load {
         private const string Launch_Variable = "PLAYTESTOPS_LOAD_CONFIG";
         private const int Phase_Ticks = 18;
         private const int Cycle_Ticks = Phase_Ticks * 4;
-        private static readonly UTF8Encoding Utf8 = new(false);
         private readonly Observation observation = new();
         private Configuration configuration;
         private ArenaLoadNetworkManager manager;
         private ArenaPlayer ownedPlayer;
-        private string startPath, snapshotPath, temporaryPath;
+        private string startPath;
+        private ArenaSampleWriter writer;
         private bool activityStarted, readinessPublished, disconnectObserved;
         private double nextSnapshot, lastPongTime = double.NegativeInfinity;
         private int tick;
@@ -72,8 +71,7 @@ namespace PlaytestOps.Samples.Load {
         private void Initialize(Configuration value) {
             configuration = value;
             startPath = Path.Combine(value.storagePath, "soak-start");
-            snapshotPath = Path.Combine(value.storagePath, "soak-state.json");
-            temporaryPath = Path.Combine(value.storagePath, "soak-state.pending");
+            writer = new ArenaSampleWriter(value.storagePath);
             observation.groupId = value.groupId;
             observation.sessionId = value.sessionId;
             observation.instanceId = value.instanceId;
@@ -229,13 +227,7 @@ namespace PlaytestOps.Samples.Load {
 
         private void WriteSnapshot() {
             observation.utc = DateTime.UtcNow.ToString("O");
-            try {
-                File.WriteAllText(temporaryPath, JsonUtility.ToJson(observation), Utf8);
-                if (File.Exists(snapshotPath)) File.Replace(temporaryPath, snapshotPath, null);
-                else File.Move(temporaryPath, snapshotPath);
-            } catch (IOException) {
-                // Keep the last complete sample when a reader briefly shares the file.
-            }
+            writer.Publish(JsonUtility.ToJson(observation));
         }
     }
 }

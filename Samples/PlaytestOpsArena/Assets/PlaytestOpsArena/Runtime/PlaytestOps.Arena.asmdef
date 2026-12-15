@@ -1,0 +1,6 @@
+{
+  "name": "PlaytestOps.Arena",
+  "rootNamespace": "PlaytestOps.Arena",
+  "references": ["Mirror", "Mirror.Components", "Mirror.Transports", "Unity.InputSystem", "PlaytestOps.Runtime"],
+  "autoReferenced": true
+}
