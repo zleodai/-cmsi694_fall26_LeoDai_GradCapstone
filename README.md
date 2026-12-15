@@ -54,6 +54,8 @@ Open the `Url` printed by the launcher (default [localhost:5286](http://localhos
 
 ### Optional installation for Steam multiplayer
 
+For an existing game outside the dashboard, the [standalone Steam session launcher](Tools/SandboxieLauncher/README.md) can start a preconfigured group and save a cleanup receipt. Dashboard streaming works independently of that tool.
+
 1. Install the [Steam desktop client](https://store.steampowered.com/about/) and [Sandboxie Plus or Classic](https://sandboxie-plus.com/downloads/) on the Windows x64 dashboard host. Use the normal Steam session for the host. In Sandboxie, create one persistent box per additional player, run Steam inside each box and sign in manually with a **different account** in each session. Leave Steam running in each. Any configured box name works.
 2. The dashboard finds Steam under the standard 32-bit Program Files folder and checks both `Sandboxie\Start.exe` and `Sandboxie-Plus\Start.exe` under Program Files. If your installations live elsewhere, set these variables in the PowerShell window **before starting the dashboard**. Replace both example paths with the real executable locations. Sandboxie needs its installed `SbieDll.dll` beside `Start.exe`.
 
