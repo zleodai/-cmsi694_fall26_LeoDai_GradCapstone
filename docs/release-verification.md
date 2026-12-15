@@ -19,8 +19,10 @@ The command runs the solution's discovered .NET tests, then checks the dashboard
 Run the following on a trusted local package with PowerShell 7.2 or newer. The check starts temporary loopback dashboards, verifies that branch endpoints stay disabled in the demo, opens normal mode with its own empty history, relocates the temporary installation and tests rejection of a same-size DLL change. It never starts a game or an Editor. A successful check removes its temporary extraction.
 
 ```powershell
-.\Tools\Verify-Package.ps1 -Package .\output\releases\PlaytestOps-demo-local-win-x64.zip
+.\Tools\Verify-Package.ps1 -Package .\output\releases\PlaytestOps-demo-local-win-x64.zip -CheckLaunchers
 ```
+
+The launcher check needs ports 5286 and 5287 free. It runs both Windows shortcuts with automatic browser opening disabled, verifies the server process and checks the selected mode. Omit `-CheckLaunchers` for a parallel smoke test on disposable ports.
 
 1. Publish with [the release script](../README.md#verify-and-package-a-release). Use a clean export of the release commit, a separate output directory and a version string. Compare the SHA-256 file with the downloaded ZIP.
 2. Extract into a short, writable path on a local SSD. The Unity Windows Mono loader can fail to resolve deeply nested assemblies even when file verification succeeds. The dashboard rejects managed assembly paths of 260 characters or longer.

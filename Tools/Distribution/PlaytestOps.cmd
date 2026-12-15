@@ -16,8 +16,8 @@ if /i "%~1"=="demo" (
 )
 echo PlaytestOps is starting at %ASPNETCORE_URLS%
 echo Keep this window open. Press Ctrl+C here to stop the dashboard.
-PlaytestOps.Web.exe --urls %ASPNETCORE_URLS%
+"%~dp0PlaytestOps.Web\PlaytestOps.Web.exe" --urls %ASPNETCORE_URLS%
 set "result=%errorlevel%"
 popd
-if not "%result%"=="0" pause
+if not "%result%"=="0" if not "%PLAYTESTOPS_NO_BROWSER%"=="1" pause
 exit /b %result%

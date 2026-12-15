@@ -74,7 +74,7 @@ Use a clean checkout on Windows. [Verification instructions](docs/release-verifi
 ```powershell
 .\Tools\Verify.ps1 -IncludeSoakFixture
 .\Tools\Publish-PlaytestOps.ps1 -Version demo-local
-.\Tools\Verify-Package.ps1 -Package .\output\releases\PlaytestOps-demo-local-win-x64.zip
+.\Tools\Verify-Package.ps1 -Package .\output\releases\PlaytestOps-demo-local-win-x64.zip -CheckLaunchers
 ```
 
 Publishing builds a fresh Arena project, even if you previously edited the sample cache. Only the verified Mirror download is shared. Use `-DemoDirectory D:\ArenaCache` for a different staging drive or `-KeepBuildDirectory` to inspect the Unity build and log after packaging. The ZIP includes the matching runtime and Editor packages and excludes saved sessions, credentials, the Unity Library and debug backup directory. It is unsigned. Test a clean extraction before handing it to another developer.

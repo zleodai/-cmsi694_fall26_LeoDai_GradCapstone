@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Package,
-    [string]$ScratchRoot = [IO.Path]::GetTempPath()
+    [string]$ScratchRoot = [IO.Path]::GetTempPath(),
+    [switch]$CheckLaunchers
 )
 $ErrorActionPreference = 'Stop'
 $zip = (Resolve-Path -LiteralPath $Package).Path
@@ -16,6 +17,41 @@ $parent = (Resolve-Path -LiteralPath $ScratchRoot).Path
 $work = Join-Path $parent ('po-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 $previous = @{}
 $success = $false
+
+function Test-WindowsLauncher([string]$Root, [bool]$Demo) {
+    $port = if ($Demo) { 5287 } else { 5286 }
+    $name = if ($Demo) { 'Try-Arena.cmd' } else { 'PlaytestOps.cmd' }
+    if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port) {
+        throw "Cannot verify $name while port $port is in use."
+    }
+    $expected = Join-Path $Root 'PlaytestOps.Web\PlaytestOps.Web.exe'
+    $invocation = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c .\$name")
+    $invocation.WorkingDirectory = $Root
+    $invocation.CreateNoWindow = $true
+    $invocation.UseShellExecute = $false
+    $invocation.WindowStyle = 'Hidden'
+    $invocation.Environment['PLAYTESTOPS_NO_BROWSER'] = '1'
+    $invocation.Environment['NoDefaultCurrentDirectoryInExePath'] = '1'
+    $process = [Diagnostics.Process]::Start($invocation)
+    try {
+        for ($i = 0; $i -lt 100; $i++) {
+            if ($process.HasExited) { throw "$name exited with code $($process.ExitCode)." }
+            try { $page = Invoke-WebRequest -UseBasicParsing "http://localhost:$port/Streaming" -TimeoutSec 2 }
+            catch { Start-Sleep -Milliseconds 250; continue }
+            $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop | Select-Object -First 1
+            $server = Get-Process -Id $owner.OwningProcess
+            if ($server.Path -ne $expected -or $server.Parent.Id -ne $process.Id -or
+                ($page.Content -like '*data-demo="true"*') -ne $Demo) { throw "$name opened an unexpected dashboard." }
+            Write-Host "Verified $name on port $port with current-directory lookup disabled."
+            return
+        }
+        throw "Timed out waiting for $name."
+    } finally {
+        # The sole child of this disposable shell is the newly extracted web server.
+        if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+        $process.Dispose()
+    }
+}
 
 function Invoke-PackageSmokeTest([string]$Root, [switch]$Demo, [switch]$ExpectDamagedAssembly) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -89,6 +125,10 @@ try {
     }
     Invoke-PackageSmokeTest $root -Demo
     Invoke-PackageSmokeTest $root
+    if ($CheckLaunchers) {
+        Test-WindowsLauncher $root $true
+        Test-WindowsLauncher $root $false
+    }
     # Only rename the temporary package we just extracted, within its own directory.
     $moved = Join-Path $work 'Moved demo'
     if ((Resolve-Path -LiteralPath $root).Path -ne $root -or (Split-Path $root -Parent) -ne $work -or
