@@ -6,10 +6,13 @@ async (page) => {
     const build = state.builds.find(item => item.projectName === "PlaytestOps Streaming Probe" && item.streamingCapable);
     if (!build) throw new Error("No approved streaming fixture build is available");
     await page.getByLabel("Successful build", { exact: true }).selectOption(build.buildId);
+    if (!await page.locator("#streaming-capture").evaluate(panel => panel.open))
+        await page.locator("#streaming-capture summary").click();
     await page.getByLabel("Capture width", { exact: true }).fill("1280");
     await page.getByLabel("Capture height", { exact: true }).fill("720");
-    await page.getByLabel("Enable the visible input-to-video marker", { exact: false }).check();
-    await page.getByRole("button", { name: "Start stream", exact: true }).click();
+    await page.locator("#streaming-diagnostics").check();
+    await page.locator("#streaming-start").click();
+    await page.locator("#streaming-session").waitFor();
     return { buildId: build.buildId, requestedWidth: 1280, requestedHeight: 720, diagnostics: true,
         summary: await page.locator("#streaming-session-summary").innerText() };
 }

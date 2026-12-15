@@ -10,6 +10,14 @@
 }
 else if (Model.Run is { } run)
 {
+    var statusClass = run.State switch
+    {
+        "Passed" => "passed",
+        "Failed" => "failed",
+        "Queued" => "queued",
+        "Pending" or "Running" => "running",
+        _ => "not-started"
+    };
     if (Model.IsActive)
     {
         <div class="queue-summary" role="status" hx-get="@Url.Page("/Runs", "Details", new { id = run.Id, level = Model.Level })" hx-trigger="every 3s"
@@ -19,30 +27,55 @@ else if (Model.Run is { } run)
         </div>
     }
     <section class="run-card" aria-labelledby="attempt-title">
-        <h2 id="attempt-title">Attempt: @run.State</h2>
+        <div class="attempt-heading">
+            <h2 id="attempt-title">Attempt: <span class="test-status status-@statusClass">@run.State</span></h2>
+            <span class="attempt-duration">@(Model.IsActive ? "Auto-refreshing" : $"{run.DurationSeconds:F3}s")</span>
+        </div>
+        @if (!string.IsNullOrEmpty(run.Message))
+        {
+            <pre class="run-output @(run.State == "Failed" ? "run-error" : "")">@run.Message</pre>
+        }
         <dl class="run-metadata">
             <div><dt>Outcome</dt><dd>@(string.IsNullOrEmpty(run.Outcome) ? "Awaiting Unity" : run.Outcome)</dd></div>
             <div><dt>Requested</dt><dd>@run.RequestedAt.ToString("u")</dd></div>
             @if (run.StartedAt is { } started) { <div><dt>Started</dt><dd>@started.ToString("u")</dd></div> }
             @if (run.FinishedAt is { } finished) { <div><dt>Finished</dt><dd>@finished.ToString("u")</dd></div> }
-            <div><dt>Duration</dt><dd>@run.DurationSeconds.ToString("F3")s</dd></div>
             <div><dt>Run ID</dt><dd class="run-id">@run.Id</dd></div>
         </dl>
-        @if (!string.IsNullOrEmpty(run.Message)) { <h3>Result / error</h3><pre class="run-output">@run.Message</pre> }
-        @if (!string.IsNullOrEmpty(run.StackTrace)) { <h3>Result stack trace</h3><pre class="run-output">@run.StackTrace</pre> }
+        @if (!string.IsNullOrEmpty(run.StackTrace))
+        {
+            <details id="result-trace-@run.Id" class="test-output-details"><summary>Result stack trace</summary><pre class="run-output">@run.StackTrace</pre></details>
+        }
         @if (!string.IsNullOrEmpty(run.Output))
         {
-            <details class="test-output-details"><summary>Unity Test Framework output</summary><pre class="run-output">@run.Output</pre></details>
+            <details id="test-output-@run.Id" class="test-output-details"><summary>Unity Test Framework output</summary><pre class="run-output">@run.Output</pre></details>
         }
     </section>
 
     <section class="run-card log-card" aria-labelledby="captured-logs-title">
-        <h2 id="captured-logs-title">Captured Unity logs</h2>
-        <p class="log-counts">@Model.DebugCount debug · @Model.WarningCount warnings · @Model.ErrorCount errors / assertions / exceptions</p>
-        <p class="log-help">Showing @Model.Logs.Count of @Model.AllLogs.Count captured messages in capture order. Log severity and test outcome are reported separately.</p>
+        <div class="log-heading">
+            <div>
+                <h2 id="captured-logs-title">Captured Unity logs</h2>
+                <p class="log-counts">Debug @Model.DebugCount · Warnings @Model.WarningCount · Errors, assertions and exceptions @Model.ErrorCount</p>
+            </div>
+            <form method="get" asp-page="/Runs" asp-route-id="@run.Id" asp-fragment="captured-logs-title" class="log-filter" id="log-filter-@run.Id" hx-preserve="true">
+                <label for="log-level">Log level</label>
+                <select id="log-level" name="level" class="form-select">
+                    <option value="all" selected="@(Model.Level == "all")">All levels</option>
+                    <option value="debug" selected="@(Model.Level == "debug")">Debug messages</option>
+                    <option value="warning" selected="@(Model.Level == "warning")">Warnings</option>
+                    <option value="error" selected="@(Model.Level == "error")">Errors & exceptions</option>
+                </select>
+                <button type="submit" class="btn btn-outline-secondary">Apply filter</button>
+            </form>
+        </div>
+        @if (Model.AllLogs.Count > 0)
+        {
+            <p class="log-help">Showing @Model.Logs.Count of @Model.AllLogs.Count messages in capture order (UTC). A passing test can still log errors.</p>
+        }
         @if (run.LogsTruncated)
         {
-            <p class="log-truncation" role="alert">Capture reached its safety limit. @run.DroppedLogCount messages were omitted; the stored log below is incomplete.</p>
+            <p class="log-truncation" role="alert">Capture reached its safety limit. @run.DroppedLogCount messages were omitted and the stored log below is incomplete.</p>
         }
         @if (Model.AllLogs.Count == 0)
         {
@@ -50,7 +83,7 @@ else if (Model.Run is { } run)
         }
         else if (Model.Logs.Count == 0)
         {
-            <p class="empty-log">No captured messages match this level. Select All levels to see the complete captured log.</p>
+            <p class="empty-log">No captured messages match this level. <a asp-page="/Runs" asp-route-id="@run.Id">Show all levels</a></p>
         }
         else
         {

@@ -5,4 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../UnityPackages/com.playtestops.runtime/Runtime/ArenaSampleWriter.cs" Link="Runtime/ArenaSampleWriter.cs" />
+  </ItemGroup>
 </Project>

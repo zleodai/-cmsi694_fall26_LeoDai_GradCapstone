@@ -4,17 +4,26 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);App_Data/**;output/**;**/*.db;**/*.db-*;**/*.sqlite*;**/*.log</DefaultItemExcludes>
     <UserSecretsId>aspnet-PlaytestOps.Web-bc3ea62e-5f46-433f-95a5-b3f1b6c8b58e</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
+    <Content Update="appsettings.*.json" CopyToPublishDirectory="Never" />
+    <InternalsVisibleTo Include="ReadinessVerification" />
     <ProjectReference Include="../PlaytestOps.LocalSessions/PlaytestOps.LocalSessions.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="5.0.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.12" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.12" />
+    <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../UnityPackages/com.playtestops.editor/package.json" WithCulture="false" LogicalName="PipelineEditor/package.json" />
+    <EmbeddedResource Include="../UnityPackages/com.playtestops.editor/Editor/**/*" WithCulture="false" LogicalName="PipelineEditor/Editor/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Pipelines/ReleaseChecks/*.txt" WithCulture="false" LogicalName="PipelineChecks/%(Filename)" />
   </ItemGroup>
 
 </Project>

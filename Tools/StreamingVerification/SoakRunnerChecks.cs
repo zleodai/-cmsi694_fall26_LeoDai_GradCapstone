@@ -50,12 +50,27 @@ internal static class SoakRunnerChecks
             using var child = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(receipt)));
             using var helper = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(receipt + ".helper")));
             check(!child.HasExited, "owned native player exists before coordinator crash");
+            using var sampled = new StreamingOwnedProcess(child);
+            var before = sampled.ReadResources();
+            child.Refresh();
+            // The idle fixture can still allocate a few pages during runtime startup.
+            const long tolerance = 2 * 1024 * 1024;
+            check(before.PrivateBytes > 0 && before.WorkingSetBytes > 0 &&
+                Math.Abs(before.PrivateBytes - child.PrivateMemorySize64) <= tolerance &&
+                Math.Abs(before.WorkingSetBytes - child.WorkingSet64) <= tolerance,
+                "retained handle reports the same private and resident byte counts as the idle native fixture");
+            var after = sampled.ReadResources();
+            check(before.TotalCpuSeconds >= 0 && after.TotalCpuSeconds >= before.TotalCpuSeconds &&
+                after.TotalCpuSeconds <= child.TotalProcessorTime.TotalSeconds, "CPU measurements are cumulative for the owned process");
             owner.Kill();
             await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             check(child.HasExited && helper.HasExited && !unrelated.HasExited,
                 "OS reaps owned player and descendants after coordinator crash while leaving the unrelated same-name process alive");
+            sampled.Dispose();
+            try { sampled.ReadResources(); throw new InvalidOperationException("Sampled a released handle."); }
+            catch (ObjectDisposedException) { check(true, "resource collection cannot reopen a disposed process"); }
         }
         finally
         {

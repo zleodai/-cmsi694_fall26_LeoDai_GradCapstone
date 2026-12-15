@@ -10,7 +10,7 @@ public sealed partial class BuildExecutionService
     // Batch builds have no paired session. Register only completed builds whose
     // Editor manifest matches this invocation and the published files on disk.
     internal async Task<BuildRequestResult> RegisterPipelineBuildAsync(string projectId, string workspace,
-        string buildId, string sourceRevision, DateTime requestedAt, CancellationToken ct)
+        string buildId, string sourceRevision, DateTime requestedAt, CancellationToken ct, bool demo = false)
     {
         if (!Guid.TryParseExact(projectId, "N", out _) || !Guid.TryParseExact(buildId, "N", out _) ||
             !BuildConfigurationService.Revision(sourceRevision) || !Path.IsPathFullyQualified(workspace))
@@ -48,8 +48,8 @@ public sealed partial class BuildExecutionService
 
             await using var player = File.OpenRead(executable);
             if (player.Length == 0) return new(null, "Player.exe is empty.");
-            bool hasPlayer = false;
-            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root))
+            bool hasPlayer = false, hasRuntime = false, hasData = false;
+            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root, output))
             {
                 ct.ThrowIfCancellationRequested();
                 if (relative == "Player.exe")
@@ -61,21 +61,41 @@ public sealed partial class BuildExecutionService
                 var path = Path.Combine(output, relative);
                 Streaming.StreamingArtifactValidator.CheckOrdinaryPath(path);
                 await using var file = File.OpenRead(path);
-                await BuildManifestArtifacts.VerifyContentsAsync(file, entry, requireHash: false, ct);
+                bool runtime = relative == "UnityPlayer.dll";
+                await BuildManifestArtifacts.VerifyContentsAsync(file, entry, requireHash: runtime, ct);
+                hasRuntime |= runtime && file.Length > 0;
+                hasData |= relative.StartsWith("Player_Data/", StringComparison.Ordinal);
             }
             if (!hasPlayer) return new(null, "The manifest does not approve Player.exe.");
+            if (!hasRuntime || !hasData) return new(null, "The Windows player manifest must include UnityPlayer.dll and Player_Data files.");
 
             await registry.CatalogGate.WaitAsync(ct);
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var existing = await db.UnityBuilds.AsNoTracking().SingleOrDefaultAsync(build => build.Id == buildId, ct);
+                var existing = await db.UnityBuilds.SingleOrDefaultAsync(build => build.Id == buildId, ct);
                 if (existing is not null)
-                    return existing.State == "Succeeded" && existing.ProjectId == projectId && existing.Revision == revision &&
-                        existing.OutputPath == output && existing.ExecutablePath == executable &&
-                        existing.ManifestPath == manifestPath && existing.SessionId == ""
-                        ? new(buildId, null) : new(null, "The build ID already belongs to another invocation.");
+                {
+                    const string conflict = "The build ID already belongs to another invocation.";
+                    if (existing.State != "Succeeded" || existing.ProjectId != projectId || existing.Revision != revision ||
+                        existing.SessionId != "" || (demo && !DemoRegistration.IsSample(existing))) return new(null, conflict);
+                    if (existing.OutputPath == output && existing.ExecutablePath == executable &&
+                        existing.ManifestPath == manifestPath) return new(buildId, null);
+
+                    // The entire ZIP can move along with its private history. All files at
+                    // the new location were just checked. Never rebind a pipeline record.
+                    if (!demo || existing.RequestKey != buildId || existing.RequestedAt != started ||
+                        existing.FinishedAt != finished || existing.TotalBytes != bytes ||
+                        existing.UnityVersion != unityVersion || existing.ActiveTarget != "StandaloneWindows64")
+                        return new(null, conflict);
+                    existing.OutputPath = output;
+                    existing.ExecutablePath = executable;
+                    existing.ManifestPath = manifestPath;
+                    existing.LastUpdateAt = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return new(buildId, null);
+                }
 
                 var projectName = await db.UnityProjects.Where(project => project.Id == projectId)
                     .Select(project => project.Name).SingleOrDefaultAsync(ct);
@@ -88,8 +108,8 @@ public sealed partial class BuildExecutionService
                     Revision = revision!,
                     State = "Succeeded",
                     Phase = "Completed",
-                    Message = "Pipeline batch build completed. Verified all listed artifact sizes and SHA-256 hashes.",
-                    RequestedAt = requestedAt,
+                    Message = demo ? DemoRegistration.BuildMessage : "Pipeline batch build completed. Verified all listed artifact sizes and SHA-256 hashes.",
+                    RequestedAt = demo ? started : requestedAt,
                     FinishedAt = finished,
                     LastUpdateAt = DateTime.UtcNow,
                     UnityVersion = unityVersion!,

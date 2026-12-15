@@ -6,7 +6,7 @@ Build the web app into a disposable output directory's `build` subfolder, then r
 dotnet run --project Tools/VersionControlVerification/Checks.csproj -- <output-directory> <absolute-web-project-path>
 ```
 
-The verifier links the same pure reader/DTOs/process runner shipped in the Unity package. Fake command outputs test its read-only behavior without executing `cm` or changing a real workspace. HTTP/WebSocket checks start only an owned child server on port 5294 with a new disposable SQLite database; they never touch the user's live database. The server is stopped on completion/failure, and `vcs-check-server.log` is retained in the output directory.
+The verifier links the same pure reader/DTOs/process runner shipped in the Unity package. Fake command outputs test its read-only behavior without executing `cm` or changing a real workspace. HTTP and WebSocket checks use a disposable loopback port and a fresh SQLite database. Only `--preview` requires port 5294. The server is stopped on completion/failure, and `vcs-check-server.log` is retained in the output directory.
 
 `--pure-only` skips HTTP startup. `--http-only` skips pure-reader checks for focused integration debugging; neither flag changes the default full verification run. `--preview` runs the selected checks and then leaves a fake connected Editor serving deterministic snapshots for browser inspection; interrupt it to stop its owned child server. The preview also stops normally after ten minutes without a request. Preview content is synthetic and does not represent a live UVCS workspace. A failed rendering assertion saves only synthetic fixture HTML for diagnosis.
 

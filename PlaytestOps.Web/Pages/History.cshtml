@@ -1,0 +1,105 @@
+@page
+@model HistoryModel
+@using PlaytestOps.Web.Formatting
+@using PlaytestOps.Web.Services
+@{ ViewData["Title"] = "History"; }
+@section Styles {
+    <link rel="stylesheet" href="~/css/history.css" asp-append-version="true" />
+}
+<section class="history" aria-labelledby="history-title">
+    <h1 id="history-title">History</h1>
+    <p class="page-description">Find a saved run or failure, even when Unity is closed.</p>
+    <form method="get" action="@Url.Page("/History")" class="history-search" role="search">
+        <div class="history-query">
+            <label for="history-q">Search runs</label>
+            <input class="form-control" type="search" id="history-q" name="q" value="@Model.Q" maxlength="128" placeholder="Project, test, branch, ID or message" />
+        </div>
+        <div>
+            <label for="history-kind">Activity</label>
+            <select class="form-select" name="kind" id="history-kind">
+                <option value="">All activities</option>
+                @foreach (var pair in HistoryModel.Labels)
+                {
+                    if (pair.Key == "automation" && !Model.Local) { continue; }
+                    <option value="@pair.Key" selected="@(pair.Key == Model.Kind)">@pair.Value</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label for="history-day">Date (Pacific)</label>
+            <input class="form-control" type="date" id="history-day" name="day" min="1900-01-01" max="9998-12-31" value="@Model.Day?.ToString("yyyy-MM-dd")" />
+        </div>
+        <input type="hidden" name="status" value="@Model.Status" />
+        <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+    <div class="history-toolbar">
+        <nav aria-label="Run status" class="history-outcomes">
+            @foreach (var pair in HistoryModel.Outcomes)
+            {
+                <a href="@Model.FilterUrl(pair.Key)" aria-current="@(pair.Key == (Model.Status ?? "") ? "page" : null)">@pair.Value</a>
+            }
+        </nav>
+        @if (Model.Filtering || Model.Error != null) { <a asp-page="/History">Clear filters</a> }
+    </div>
+    @if (Model.Error != null)
+    {
+        <div role="alert" class="alert alert-warning">@Model.Error</div>
+    }
+    else if (Model.Total == 0)
+    {
+        <div class="history-empty">
+            @if (Model.Filtering)
+            {
+                <h2>No matching runs</h2>
+                <p>Try part of the test name or a different date.</p>
+                <a asp-page="/History">Show all runs</a>
+            }
+            else
+            {
+                <h2>No runs saved yet</h2>
+                <p>Start with a Unity test or a Windows build. Results will stay here after you close the Editor.</p>
+                <a asp-page="/Index" class="btn btn-outline-secondary">Open tests</a>
+                <a asp-page="/Builds" class="btn btn-outline-secondary">Open builds</a>
+            }
+        </div>
+    }
+    else
+    {
+        <p class="history-range" role="status">Showing @((Model.Number - 1) * HistoryModel.PageSize + 1)–@(Math.Min(Model.Number * HistoryModel.PageSize, Model.Total)) of @Model.Total · Newest first</p>
+        <ol class="history-list">
+            @foreach (var row in Model.Items)
+            {
+                <li>
+                    <a class="history-row" href="@Model.Details(row)">
+                        <span class="history-kind">@HistoryModel.Labels[row.Kind]</span>
+                        <span class="history-summary">
+                            <strong>@(string.IsNullOrEmpty(row.Title) ? HistoryModel.Labels[row.Kind] : row.Title)</strong>
+                            <span>@row.Project
+                            @if (!string.IsNullOrEmpty(row.Reference))
+                            {
+                                var reference = row.Reference.Length > 24 && row.Kind is "build" or "load" or "soak" ? row.Reference[..10] : row.Reference;
+                                <span title="@row.Reference"> · @reference</span>
+                            }
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(row.Description) && RunHistory.Tone(row.State) is "error" or "warning")
+                            {
+                                <span class="history-reason">@row.Description</span>
+                            }
+                        </span>
+                        <span class="history-status" data-tone="@RunHistory.Tone(row.State)">@row.State</span>
+                        <time datetime="@PacificTime.Utc(row.Created).ToString("o")">@PacificTime.FormatUtc(row.Created)</time>
+                        <span class="history-arrow" aria-hidden="true">›</span>
+                    </a>
+                </li>
+            }
+        </ol>
+        @if (Model.PageCount > 1)
+        {
+            <nav class="history-pager" aria-label="History pages">
+                @if (Model.Number > 1) { <a href="@Model.FilterUrl(Model.Status, Model.Number - 1)">← Previous</a> }
+                <span>Page @Model.Number of @Model.PageCount</span>
+                @if (Model.Number < Model.PageCount) { <a href="@Model.FilterUrl(Model.Status, Model.Number + 1)">Next →</a> }
+            </nav>
+        }
+    }
+</section>

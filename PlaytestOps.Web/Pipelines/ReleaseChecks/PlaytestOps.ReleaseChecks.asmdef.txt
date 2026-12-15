@@ -1,0 +1,5 @@
+{
+  "name": "PlaytestOps.ReleaseChecks",
+  "includePlatforms": ["Editor"],
+  "optionalUnityReferences": ["TestAssemblies"]
+}

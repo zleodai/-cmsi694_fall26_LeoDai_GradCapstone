@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace PlaytestOps.Web.Streaming;
 
@@ -39,9 +42,35 @@ public sealed class StreamingOwnedProcess : IStreamingOwnedProcess
     internal DateTimeOffset ProcessStartedUtc => process.StartTime.ToUniversalTime();
     internal (long PrivateBytes, long WorkingSetBytes, double TotalCpuSeconds) ReadResources()
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+        if (OperatingSystem.IsWindows())
+        {
+            // Process.Refresh followed by the memory properties can enumerate the
+            // system process table for every player. Query the retained handle once.
+            if (!K32GetProcessMemoryInfo(process.SafeHandle, out var counters, (uint)Marshal.SizeOf<MemoryCounters>()))
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            return (checked((long)counters.PrivateUsage), checked((long)counters.WorkingSetSize),
+                process.TotalProcessorTime.TotalSeconds);
+        }
         process.Refresh();
         return (process.PrivateMemorySize64, process.WorkingSet64, process.TotalProcessorTime.TotalSeconds);
     }
+
+    // PROCESS_MEMORY_COUNTERS_EX uses pointer-sized byte counts on Windows.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryCounters
+    {
+        public uint Size, PageFaultCount;
+        public nuint PeakWorkingSetSize, WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage, PeakPagefileUsage, PrivateUsage;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool K32GetProcessMemoryInfo(SafeProcessHandle handle, out MemoryCounters counters, uint size);
+
     public int? ExitCode => process.HasExited ? process.ExitCode : null;
     public StreamReader? StandardOutput { get; }
     public StreamReader? StandardError { get; }

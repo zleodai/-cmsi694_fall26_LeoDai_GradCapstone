@@ -18,6 +18,7 @@
     const metrics = [
         { id: "cpu", name: "CPU", unit: "%", description: "Share of machine CPU", fields: ["cpuPercent"], colors: ["--soak-cpu"] },
         { id: "memory", name: "Memory", unit: "MiB", description: "Private · Working set (dashed)", fields: ["privateMiB", "workingSetMiB"], colors: ["--soak-memory", "--soak-working"] },
+        { id: "inputs", name: "Confirmed inputs", unit: "/s", description: "Rate between samples", fields: ["inputRate"], colors: ["--accent"] },
         { id: "gpu", name: "GPU", unit: "%", description: "Busiest player GPU engine", fields: ["gpuPercent"], colors: ["--soak-gpu"] },
         { id: "rtt", name: "Ping", unit: "ms", description: "Game round-trip time", fields: ["gameRttMs"], colors: ["--soak-rtt"] }
     ];
@@ -132,7 +133,7 @@
         }
         card.append(head, plot, footer);
         control("charts").append(card);
-        const chart = { metric, canvas, empty, peak, rise, value, geometry: null };
+        const chart = { metric, card, canvas, empty, peak, rise, value, geometry: null };
         if (metric.id === "memory") {
             const selector = node("select", "form-select soak-memory-series");
             selector.id = "soak-memory-series";
@@ -220,7 +221,8 @@
                 if (!finite(point[field])) continue;
                 min = Math.min(min, point[field]); max = Math.max(max, point[field]);
             }
-            if (finite(point[fields[0]]) && (!peakSample || point[fields[0]] > peakSample[fields[0]])) peakSample = point;
+            if (finite(point[fields[0]]) && (!peakSample || (id === "inputs"
+                ? point[fields[0]] < peakSample[fields[0]] : point[fields[0]] > peakSample[fields[0]]))) peakSample = point;
             const field = fields[0];
             if (id === "memory" && finite(previous?.[field]) && finite(point[field])
                 && point.elapsedSeconds - previous.elapsedSeconds <= 2.1 * cadence) {
@@ -246,6 +248,7 @@
     }
     function drawChart(chart, sample, styles, span) {
         const { metric, canvas } = chart;
+        chart.card.hidden = metric.id === "gpu" && loaded && !graphicsEnabled;
         const width = canvas.clientWidth, height = canvas.clientHeight;
         if (width < 1) return;
         const ratio = window.devicePixelRatio || 1;
@@ -268,9 +271,10 @@
             }
         }
         if (g.peakSample) {
-            const name = metric.id === "memory" ? "Peak " + memoryField : "Peak";
+            const name = metric.id === "memory" ? "Peak " + memoryField : metric.id === "inputs" ? "Lowest" : "Peak";
             chart.peak.textContent = name + " " + reading(g.peakSample[metric.fields[0]], metric.unit) + " at " + formatTime(g.peakSample.elapsedSeconds);
-            chart.peak.title = "Jump to the highest " + (metric.id === "memory" ? memoryField : metric.name) + " reading in this window";
+            chart.peak.title = "Jump to the " + (metric.id === "inputs" ? "lowest " : "highest ") +
+                (metric.id === "memory" ? memoryField : metric.name) + " reading in this window";
         }
         const values = metric.fields.map(field => reading(sample?.[field], metric.unit));
         chart.value.textContent = metric.id === "memory" ? metric.fields.map((field, index) =>
@@ -359,7 +363,18 @@
                 if (request !== sampleRequest) return;
                 const incoming = page.samples;
                 if (!Array.isArray(incoming) || (page.hasMore && (!incoming.length || incoming[incoming.length - 1].sequence <= lastSequence))) throw new Error("Invalid page");
-                if (incoming.length) { samples.push(...incoming); lastSequence = incoming[incoming.length - 1].sequence; sampleVersion++; }
+                if (incoming.length) {
+                    for (const row of incoming) {
+                        const previous = samples.at(-1);
+                        const elapsed = row.elapsedSeconds - previous?.elapsedSeconds;
+                        if (elapsed > 0 && elapsed <= 2.1 * page.sampleSeconds && finite(row.acceptedInputs) &&
+                            finite(previous.acceptedInputs) && row.acceptedInputs >= previous.acceptedInputs)
+                            row.inputRate = (row.acceptedInputs - previous.acceptedInputs) / elapsed;
+                        samples.push(row);
+                    }
+                    lastSequence = incoming.at(-1).sequence;
+                    sampleVersion++;
+                }
             } while (page.hasMore);
             const first = !loaded;
             loaded = true;
@@ -573,7 +588,30 @@
     });
     new ResizeObserver(scheduleDraw).observe(control("charts"));
     new MutationObserver(scheduleDraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    const linkedPlayer = new URLSearchParams(location.search).get("playerIndex");
-    if (Array.from(player.options).some(option => option.value === linkedPlayer)) player.value = linkedPlayer;
+    function selectEvidence(query) {
+        const linkedPlayer = query.get("playerIndex");
+        if (!Array.from(player.options).some(option => option.value === linkedPlayer)) return false;
+        player.value = linkedPlayer;
+        const at = Number(query.get("at"));
+        if (query.has("at") && finite(at) && at >= 0) {
+            follow = false;
+            cursor = at;
+            zoom.value = "60";
+            logScope.value = "near";
+        }
+        return true;
+    }
+    // The report is periodically replaced by HTMX. Delegation keeps newly rendered links active.
+    document.addEventListener("click", event => {
+        const link = event.target.closest("a[data-soak-jump]");
+        if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+        if (!selectEvidence(new URL(link.href).searchParams)) return;
+        event.preventDefault();
+        player.dispatchEvent(new Event("change"));
+        root.tabIndex = -1;
+        root.focus({ preventScroll: true });
+        root.scrollIntoView({ block: "start" });
+    });
+    selectEvidence(new URLSearchParams(location.search));
     refreshSamples(true);
 })();

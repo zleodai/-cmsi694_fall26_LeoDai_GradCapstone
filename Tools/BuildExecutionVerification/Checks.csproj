@@ -5,4 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../SingleEditorVerification/AdditionalEditor.cs" Link="AdditionalEditor.cs" />
+    <Compile Include="../SingleEditorVerification/FixtureEndpoint.cs" Link="FixtureEndpoint.cs" />
+  </ItemGroup>
 </Project>

@@ -3,6 +3,7 @@
 @using PlaytestOps.Web.Formatting
 @{ ViewData["Title"] = "Load tests"; }
 @section Styles {
+    <link rel="stylesheet" href="~/css/workloads.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/soaks.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/loads.css" asp-append-version="true" />
 }
@@ -27,6 +28,10 @@ else
             }
         </div>
     }
+    @if (Model.RequestedBuildUnavailable)
+    {
+        <p class="alert alert-warning" role="status">The requested build is unavailable for this test. <a asp-page="/Builds">Open Builds</a></p>
+    }
     <div class="soak-index-grid">
         <section class="vcs-card soak-launch" aria-labelledby="new-load-title">
             <h2 id="new-load-title">New run</h2>
@@ -34,19 +39,21 @@ else
             {
                 <p>Use the dashboard machine to start or cancel a load test.</p>
             }
-            else if (Model.Builds.Count == 0)
-            {
-                <p>No load-capable Windows builds are available. Build the KCP arena with the load adapter to enable this test.</p>
-                <a asp-page="/Builds">View builds</a>
-            }
             else
             {
+                <partial name="_WorkloadProfiles" model="Model" />
+                @if (Model.Builds.Count == 0)
+                {
+                    <p class="profile-empty">Save a profile now or <a asp-page="/Builds">build the KCP arena</a> with its load adapter to start a run.</p>
+                }
                 <form method="post" asp-page-handler="Start">
                     <input type="hidden" asp-for="RequestKey" />
                     <div class="row g-3">
                         <div class="col-12">
                             <label class="form-label" asp-for="BuildId">Approved Windows build</label>
-                            <select class="form-select" asp-for="BuildId" required>
+                            <select class="form-select" asp-for="BuildId" disabled="@(Model.Builds.Count == 0)" required>
+                                @if (Model.Builds.Count == 0) { <option value="">No compatible builds</option> }
+                    @if (Model.RequestedBuildUnavailable) { <option value="" selected>Choose an eligible build</option> }
                                 @foreach (var build in Model.Builds)
                                 {
                                     <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · up to @build.PlayerLimit players configured</option>
@@ -58,30 +65,48 @@ else
                             <input class="form-control" asp-for="Targets" aria-describedby="load-target-help" maxlength="1024" required />
                             <p class="form-text mb-0" id="load-target-help">Enter increasing totals separated by commas. Each total includes the playable host. The host and clients run on this machine.</p>
                         </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="HoldSeconds">Measure each stage (s)</label>
-                            <input class="form-control" asp-for="HoldSeconds" min="5" max="1800" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="SettleSeconds">Settle after joins (s)</label>
-                            <input class="form-control" asp-for="SettleSeconds" min="0" max="300" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="JoinBatchSize">Clients per join batch</label>
-                            <input class="form-control" asp-for="JoinBatchSize" min="1" required />
-                        </div>
-                        <div class="col-sm-6">
-                            <label class="form-label" asp-for="JoinIntervalSeconds">Time between batches (s)</label>
-                            <input class="form-control" asp-for="JoinIntervalSeconds" min="0" max="60" required />
-                        </div>
                     </div>
+                    <details class="my-3">
+                        <summary>Advanced stage timing and joins</summary>
+                        <div class="row g-3 mt-0">
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="HoldSeconds">Measure each stage (s)</label>
+                                <input class="form-control" asp-for="HoldSeconds" min="5" max="1800" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="SettleSeconds">Settle after joins (s)</label>
+                                <input class="form-control" asp-for="SettleSeconds" min="0" max="300" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="JoinBatchSize">Clients per join batch</label>
+                                <input class="form-control" asp-for="JoinBatchSize" min="1" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="JoinIntervalSeconds">Time between batches (s)</label>
+                                <input class="form-control" asp-for="JoinIntervalSeconds" min="0" max="60" required />
+                            </div>
+                        </div>
+                    </details>
                     <div class="form-check mt-3">
                         <input class="form-check-input" asp-for="GraphicsEnabled" />
                         <label class="form-check-label" asp-for="GraphicsEnabled">Render the game on each player</label>
                     </div>
                     <details class="my-3">
-                        <summary>Activity and thresholds</summary>
+                        <summary>Advanced activity and thresholds</summary>
+                        <p class="form-text">Every player must sustain the workload. The host must also keep the simulation ticking. Gaps in required measurements can block a pass.</p>
                         <div class="row g-3 mt-0">
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="MinimumInputsPerSecond">Minimum accepted inputs per player per second</label>
+                                <input class="form-control" asp-for="MinimumInputsPerSecond" type="number" min="0.01" step="any" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="MinimumAcceptancePercent">Minimum inputs accepted per player (%)</label>
+                                <input class="form-control" asp-for="MinimumAcceptancePercent" type="number" min="0.01" max="100" step="any" required />
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label" asp-for="MinimumServerTickRate">Minimum sustained server tick rate (Hz)</label>
+                                <input class="form-control" asp-for="MinimumServerTickRate" min="1" required />
+                            </div>
                             <div class="col-sm-6">
                                 <label class="form-label" asp-for="Seed">Activity seed</label>
                                 <input class="form-control" asp-for="Seed" required />
@@ -112,7 +137,8 @@ else
                             </div>
                         </div>
                     </details>
-                    <button class="btn btn-primary" type="submit">Start load test</button>
+                    <button class="btn btn-primary" type="submit" disabled="@(Model.Builds.Count == 0)">Start load test</button>
+                    <partial name="_SaveWorkload" model="Model" />
                 </form>
             }
         </section>

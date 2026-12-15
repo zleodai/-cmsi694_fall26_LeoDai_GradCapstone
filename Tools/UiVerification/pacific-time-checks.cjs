@@ -19,11 +19,12 @@ if (!child) {
             env: { ...process.env, TZ: zone, LANG: "fr_FR.UTF-8" },
             encoding: "utf8",
             maxBuffer: 1024 * 1024,
-            timeout: 15000
+            // Bound the full child, including cold Windows Intl initialization.
+            timeout: 30000
         });
         process.stdout.write(result.stdout || "");
         process.stderr.write(result.stderr || "");
-        if (result.error) throw result.error;
+        if (result.error) throw new Error(`Pacific-time checks could not finish in host zone ${zone}`, { cause: result.error });
         if (result.status !== 0) throw new Error(`Pacific-time checks failed in host zone ${zone}`);
         const count = /ZONE PASSED: (\d+) checks/.exec(result.stdout || "");
         assert.ok(count, `A completed assertion count is required for ${zone}`);
@@ -34,7 +35,9 @@ if (!child) {
     const zone = process.argv[3];
     const filename = path.join(root, "PlaytestOps.Web/wwwroot/js/site.js");
     const context = vm.createContext({ window: {}, document: { addEventListener() {} }, Intl, Date, console });
-    vm.runInContext(fs.readFileSync(filename, "utf8"), context, { filename, timeout: 1000 });
+    // The parent already terminates a stuck child. A separate one-second VM
+    // limit also counts time spent loading ICU data on a busy hosted runner.
+    vm.runInContext(fs.readFileSync(filename, "utf8"), context, { filename });
     const time = context.window.PlaytestOpsTime;
     let checks = 0;
     function check(condition, label) {

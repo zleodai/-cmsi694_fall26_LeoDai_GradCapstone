@@ -61,7 +61,8 @@ JsonObject Unavailable(string state, int offset = 0, string scope = "repository"
     snapshot["workspace"]!["name"] = "";
     return snapshot;
 }
-var address = "http://127.0.0.1:5294";
+var endpoint = new FixtureEndpoint(preview ? 5294 : 0);
+var address = endpoint.Address;
 var projectId = Guid.NewGuid().ToString("N");
 var url = "/VersionControl?projectId=" + projectId;
 var serverLog = new List<string>();
@@ -85,7 +86,7 @@ Task Reply(ClientWebSocket target, string requestId, JsonObject snapshot) => Wri
 async Task<ClientWebSocket> Connect(string token)
 {
     var connection = new ClientWebSocket(); connection.Options.SetRequestHeader("Authorization", "Bearer " + token);
-    await connection.ConnectAsync(new Uri("ws://127.0.0.1:5294/api/editor/connect"), CancellationToken.None);
+    await connection.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     if ((await Receive(connection)).GetProperty("type").GetString() != "session.ready") throw new Exception("Unexpected fixture handshake.");
     return connection;
 }
@@ -140,6 +141,7 @@ try
         badHost.Headers.Host = "attacker.example";
         Check((await client.SendAsync(badHost)).StatusCode == HttpStatusCode.Forbidden, "UVCS dashboard rejects non-local Host before disclosure");
     }
+    var alternate = await AdditionalEditor.PrepareAsync(client);
     var token = await Pair(projectId, "UVCS verification fixture");
     Check((await client.GetStringAsync(url)).Contains("connected", StringComparison.OrdinalIgnoreCase) && !(await client.GetStringAsync(url)).Contains(marker), "pairing alone cannot disclose a saved UVCS snapshot");
     socket = await Connect(token);
@@ -207,15 +209,12 @@ try
     Check(!waitPage.IsCompleted, "unknown correlation ID cannot satisfy a pending snapshot");
     await Reply(socket, waitRequest.GetProperty("requestId").GetString()!, Snapshot());
     Check((await waitPage).Contains(marker), "matching owner reply completes pending snapshot");
-    var otherId = Guid.NewGuid().ToString("N"); var otherToken = await Pair(otherId, "Foreign UVCS fixture");
-    using (var foreign = await Connect(otherToken)) {
-        var ownedPage = client.GetStringAsync(url); var ownedRequest = await Receive(socket);
-        await Reply(foreign, ownedRequest.GetProperty("requestId").GetString()!, Snapshot()); await Task.Delay(150);
-        Check(!ownedPage.IsCompleted, "foreign authenticated Editor cannot answer a known snapshot correlation ID");
-        await Reply(socket, ownedRequest.GetProperty("requestId").GetString()!, Snapshot());
-        Check((await ownedPage).Contains(marker), "owner snapshot still succeeds after a foreign-session response");
-        foreign.Abort();
-    }
+    var ownedPage = client.GetStringAsync(url);
+    var ownedRequest = await Receive(socket);
+    Check(await alternate.IsBlockedAsync(client) && !ownedPage.IsCompleted,
+        "a second authenticated Editor cannot join during a pending snapshot");
+    await Reply(socket, ownedRequest.GetProperty("requestId").GetString()!, Snapshot());
+    Check((await ownedPage).Contains(marker), "owner snapshot still succeeds after a rejected Editor upgrade");
     var firstPage = client.GetStringAsync(url); var firstRequest = await Receive(socket);
     var parallelPage = await client.GetStringAsync(url);
     Check(parallelPage.Contains("already", StringComparison.OrdinalIgnoreCase) && !parallelPage.Contains(marker), "concurrent snapshot for one project is rejected without stale data");

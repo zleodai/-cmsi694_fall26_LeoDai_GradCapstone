@@ -4,7 +4,7 @@
 
 ## Dashboard use
 
-Start a local KCP multiplayer build, expand **Game network latency (KCP)**, enter the minimum and maximum added RTT, and select **Apply**. Select **Reset** to turn the delay off. The disclosure defaults to collapsed so the four video feeds retain space; its summary shows the confirmed target. Opening it allows the page to scroll while retaining useful video height.
+Start a local KCP multiplayer build in the [streaming workspace](streaming-workspace.md) and expand **Game network latency (KCP)**. Choose a preset or enter the minimum and maximum added RTT. These edits stay in draft until you select **Apply**. Select **Reset** to turn the delay off. The collapsed summary shows the confirmed target. Each client heading also shows the latest measured game RTT when there is room. Expand the panel for full details.
 
 Show a compact **Game network latency (KCP)** disclosure only while a supported `arena-kcp` session is active. It defaults collapsed and its summary shows the current applied target; opening it reveals minimum and maximum values in milliseconds, **Apply**, **Reset**, update status, and per-client telemetry. With the panel present, KCP video stages retain a 120 px minimum height so opening the controls does not collapse the four feeds. Other profiles keep the existing grid layout.
 

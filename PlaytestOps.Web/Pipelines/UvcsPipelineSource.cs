@@ -15,7 +15,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
 
     public async Task<long> HeadAsync(PipelineBinding binding, string branch, CancellationToken ct)
     {
-        Validate(binding, branch);
+        binding = await ResolveBinding(binding, branch, ct);
         var branches = await Find(binding, "branch", $"where name='{branch.Split('/')[^1]}'", ct);
         var row = branches.Elements("BRANCH").SingleOrDefault(x => Field(x, "NAME") == branch);
         if (row is null) throw Error($"UVCS branch {branch} does not exist in {binding.Repository}.");
@@ -26,7 +26,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
 
     public async Task<IReadOnlyList<PipelineChange>> ChangesAsync(PipelineBinding binding, string branch, long after, CancellationToken ct)
     {
-        Validate(binding, branch);
+        binding = await ResolveBinding(binding, branch, ct);
         if (after < -1) throw Error("Invalid UVCS changeset cursor.");
         var rows = await Find(binding, "changeset", FormattableString.Invariant(
             $"where branch='br:{branch}' and changesetid > {after} order by changesetid asc limit 100"), ct);
@@ -43,10 +43,10 @@ public sealed class UvcsPipelineSource : IPipelineSource
 
     public async Task<IReadOnlyList<PipelineInput>> PrepareAsync(PipelineBinding binding, string branch, long revision, CancellationToken ct)
     {
+        binding = await ResolveBinding(binding, branch, ct);
         await RequireRevision(binding, branch, revision, ct);
-        var loaded = await InspectWorkspace(binding, ct);
-        var inputs = await VerifyFiles(binding, loaded.Revision, loaded.Touched, ct);
-        if (loaded.Revision == revision) return inputs;
+        var loaded = await VerifyCurrentWorkspace(binding, ct);
+        if (loaded.Revision == revision) return loaded.Inputs;
         // cm refuses an ordinary pinned switch while even timestamp-only CH rows remain.
         // Its unchanged filter rechecks content, and is restricted to individually verified tracked files.
         foreach (var path in loaded.Touched.Keys)
@@ -71,7 +71,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
     public async Task<long?> ReconcilePromotionAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
         string targetBranch, long expectedTarget, string operationId, CancellationToken ct)
     {
-        Validate(binding, targetBranch);
+        binding = await ResolveBinding(binding, targetBranch, ct);
         if (Array.IndexOf(binding.Branches, targetBranch) <= Array.IndexOf(binding.Branches, sourceBranch) || expectedTarget < 0 || string.IsNullOrWhiteSpace(operationId))
             throw Error("Invalid UVCS promotion source, destination or operation ID.");
         await RequireRevision(binding, sourceBranch, sourceRevision, ct);
@@ -94,6 +94,7 @@ public sealed class UvcsPipelineSource : IPipelineSource
     public async Task<long> PromoteAsync(PipelineBinding binding, string sourceBranch, long sourceRevision,
         string targetBranch, long expectedTarget, string operationId, CancellationToken ct)
     {
+        binding = await ResolveBinding(binding, targetBranch, ct);
         Task<long?> Reconcile() => ReconcilePromotionAsync(binding, sourceBranch, sourceRevision, targetBranch, expectedTarget, operationId, ct);
         if (await Reconcile() is long existing) return existing;
         long actualTarget = await HeadAsync(binding, targetBranch, ct);
@@ -229,6 +230,14 @@ public sealed class UvcsPipelineSource : IPipelineSource
             throw Error("UVCS response repository differs from the configured repository.");
     }
 
+    internal static async Task<(long Revision, Dictionary<string, string> Touched, IReadOnlyList<PipelineInput> Inputs)>
+        VerifyCurrentWorkspace(PipelineBinding binding, CancellationToken ct)
+    {
+        var loaded = await InspectWorkspace(binding, ct);
+        var inputs = await VerifyFiles(binding, loaded.Revision, loaded.Touched, ct);
+        return (loaded.Revision, loaded.Touched, inputs);
+    }
+
     private static async Task<(long Revision, Dictionary<string, string> Touched)> InspectWorkspace(PipelineBinding b, CancellationToken ct)
     {
         var identity = (await Cm(b, ct, "gwp", b.Workspace, "--extended", "--format={wkpath}{tab}{type}{tab}{dynamic}"))
@@ -334,9 +343,42 @@ public sealed class UvcsPipelineSource : IPipelineSource
             (!path.Contains('/') && Path.GetExtension(path).ToLowerInvariant() is ".csproj" or ".sln" or ".slnx");
     }
 
+    internal static bool ValidRepository(string spec)
+    {
+        // UVCS Cloud repositories can live in named groups. Validate each component before
+        // interpolating the spec into a cm find expression or a revision selector.
+        const string component = @"[a-zA-Z0-9_](?:[a-zA-Z0-9_. -]*[a-zA-Z0-9_-])?";
+        return spec.Length <= 1024 && Regex.IsMatch(spec, $@"\A{component}(?:/{component})*@[a-zA-Z0-9][a-zA-Z0-9.:@-]*\z",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    }
+
+    internal static async Task<PipelineBinding> ResolveBinding(PipelineBinding binding, string branch, CancellationToken ct)
+    {
+        Validate(binding, branch);
+        int separator = binding.Repository.IndexOf('@');
+        string server = binding.Repository[(separator + 1)..];
+        if (!Regex.IsMatch(server, @"\A[0-9]+@cloud\z", RegexOptions.CultureInvariant)) return binding;
+        string name = binding.Repository[..separator];
+        // A numeric Cloud selector and its named @unity server are aliases. Resolve on the
+        // explicitly configured endpoint, then keep exact repo/server comparisons everywhere.
+        var aliases = await Cm(binding, ct, "repository", "list", server, "--format={repname}{tab}{repserver}{tab}{repguid}");
+        return binding with { Repository = ResolveCloudRepository(name, aliases) };
+    }
+
+    internal static string ResolveCloudRepository(string name, string listings)
+    {
+        var rows = listings.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r').Split('\t'))
+            .Where(fields => fields[0] == name).ToArray();
+        if (rows is not [[_, var server, var guid]] || !Guid.TryParseExact(guid, "D", out var id) || id == Guid.Empty ||
+            !Regex.IsMatch(server, @"\A[a-zA-Z0-9][a-zA-Z0-9.-]*@(?:unity|cloud)\z", RegexOptions.CultureInvariant) ||
+            !ValidRepository(name + "@" + server))
+            throw Error("UVCS could not resolve a unique Cloud repository identity on the configured server.");
+        return name + "@" + server;
+    }
+
     private static void Validate(PipelineBinding b, string branch)
     {
-        if (!Regex.IsMatch(b.Repository, @"\A[a-zA-Z0-9_][a-zA-Z0-9_. -]*@[a-zA-Z0-9][a-zA-Z0-9.:@-]*\z") ||
+        if (!ValidRepository(b.Repository) ||
             !Path.IsPathFullyQualified(b.Workspace) || !Directory.Exists(b.Workspace))
             throw Error("Invalid UVCS repository or workspace configuration.");
         for (DirectoryInfo? d = new(b.Workspace); d is not null; d = d.Parent)

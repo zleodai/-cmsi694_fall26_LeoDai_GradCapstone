@@ -20,11 +20,25 @@
         connect: $("streaming-connect"), stop: $("streaming-stop"), sessionSummary: $("streaming-session-summary"),
         controlStatus: $("streaming-control-status"),
         takeover: $("streaming-manual-takeover"), log: $("streaming-log"), tiles: $("streaming-tiles"),
-        noStreams: $("streaming-no-streams"), setup: $("streaming-setup")
+        noStreams: $("streaming-no-streams"), setup: $("streaming-setup"),
+        workspace: $("streaming-workspace"), session: $("streaming-session"), ended: $("streaming-ended"),
+        activity: $("streaming-activity"), logLabel: $("streaming-log-label"), capture: $("streaming-capture"),
+        size: $("streaming-size"), previewGrid: $("streaming-preview-grid"), previewMode: $("streaming-preview-mode"),
+        previewHint: $("streaming-preview-hint"), firstLabel: $("streaming-first-label"), demo: $("streaming-demo"),
+        focus: $("streaming-focus"), metrics: $("streaming-metrics"), theater: $("streaming-theater"),
+        theaterText: $("streaming-theater-text"), checkSteam: $("streaming-check-steam"),
+        unattended: $("streaming-unattended"), startReason: $("streaming-start-reason")
     };
     const antiForgeryToken = document.querySelector('#streaming-antiforgery input[name="__RequestVerificationToken"]')?.value ?? "";
     const tiles = new Map();
     let state = { builds: [], sessions: [] };
+    const query = new URLSearchParams(window.location.search);
+    let preferredBuild = query.get("buildId") || "";
+    let requestedCount = /^[1-4]$/.test(query.get("players")) ? query.get("players") : null;
+    let buildListKey = null;
+    let stateError = "";
+    let sessionError = "";
+    let sawSession = false;
     let networkLatency = null;
     let latencyGroupId = null;
     let latencyInputGroupId = null;
@@ -109,10 +123,10 @@
 
     function buildLabel(build) {
         const project = build.projectName || "Unity project";
-        const target = build.activeTarget || build.target || "Player";
-        const id = buildId(build);
-        const finished = build.finishedUtc ? window.PlaytestOpsTime.formatUtc(build.finishedUtc) : "completed build";
-        return `${project} · ${target} · ${finished} · ${String(id).slice(0, 8)}`;
+        const target = build.activeTarget || build.target;
+        const id = String(buildId(build));
+        const finished = build.finishedUtc ? window.PlaytestOpsTime.formatUtc(build.finishedUtc) : "";
+        return [project, /^(?:[0-9a-f-]{32,36})$/i.test(id) ? id.slice(0, 8) : id, finished, target].filter(Boolean).join(" · ");
     }
 
     function selectedBuild() {
@@ -132,9 +146,10 @@
             .filter(input => input.checked && !input.disabled).map(input => input.value);
     }
 
-    function updatePlayerOptions(minimum) {
-        for (const option of ui.instanceCount.options) option.disabled = Number(option.value) < minimum;
+    function updatePlayerOptions(minimum, maximum = 4) {
+        for (const option of ui.instanceCount.options) option.disabled = Number(option.value) < minimum || Number(option.value) > maximum;
         if (Number(ui.instanceCount.value) < minimum) ui.instanceCount.value = String(minimum);
+        if (Number(ui.instanceCount.value) > maximum) ui.instanceCount.value = String(maximum);
     }
 
     function populateSteamSandboxes() {
@@ -181,7 +196,7 @@
             if (ui.profile.value === "single") {
                 updatePlayerOptions(1);
                 ui.instanceCount.value = "1";
-            } else updatePlayerOptions(2);
+            } else updatePlayerOptions(ui.profile.value === "arena-steam" ? 2 : 1);
         } else if (steam) {
             addMode("arena-steam", "Steam multiplayer");
             ui.profileField.hidden = false;
@@ -189,9 +204,10 @@
             updatePlayerOptions(2);
         } else {
             ui.profileField.hidden = true;
-            updatePlayerOptions(1);
+            updatePlayerOptions(1, build && !kcp ? 1 : 4);
         }
         syncSteamSelection();
+        if (usesSteamProfile() && !steamEnvironmentsLoaded) void loadSteamEnvironments();
     }
 
     function syncSteamSelection() {
@@ -201,18 +217,14 @@
         const required = Math.max(0, Number(ui.instanceCount.value) - 1);
         const checked = checkboxes.filter(input => input.checked && input.dataset.available !== "false");
         const available = checkboxes.filter(input => input.dataset.available !== "false").length;
-        for (const input of checkboxes) {
-            input.disabled = steam && (!steamEnvironmentsLoaded || !steamEnvironments.available || input.dataset.available === "false" ||
-                (!input.checked && checked.length >= required));
-        }
         if (!steam) {
             ui.steamSandboxNote.textContent = "";
             syncButtons();
             return;
         }
-        if (!steamEnvironmentsLoaded) ui.steamSandboxNote.textContent = steamEnvironments.reason || "Loading configured Sandboxie boxes…";
+        if (!steamEnvironmentsLoaded) ui.steamSandboxNote.textContent = "Checking configured Sandboxie boxes…";
         else if (!steamEnvironments.available) ui.steamSandboxNote.textContent = steamEnvironments.reason || "Steam sessions are unavailable.";
-        else if (available < required) ui.steamSandboxNote.textContent = steamEnvironments.reason || `This session needs ${required} available Sandboxie box${required === 1 ? "" : "es"}; ${available} are available.`;
+        else if (available < required) ui.steamSandboxNote.textContent = steamEnvironments.reason || `This session needs ${required} signed-in sandbox client${required === 1 ? "" : "s"}. Only ${available} available. Sign in to Steam in each box, then check again.`;
         else if (checked.length !== required) ui.steamSandboxNote.textContent = `Select exactly ${required} Sandboxie box${required === 1 ? "" : "es"} for the client${required === 1 ? "" : "s"}.`;
         else ui.steamSandboxNote.textContent = `The normal Steam session is the host. ${checked.length} selected sandbox client${checked.length === 1 ? "" : "s"} will launch.`;
         syncButtons();
@@ -224,8 +236,12 @@
             return steamEnvironmentLoad;
         }
         steamEnvironmentLoad = (async () => {
+            ui.checkSteam.disabled = true;
+            ui.checkSteam.textContent = "Checking Steam…";
             do {
                 steamEnvironmentRefreshQueued = false;
+                steamEnvironmentsLoaded = false;
+                syncSteamSelection();
                 try {
                     const response = await getJson(API + "/steam-environments");
                     steamEnvironments = {
@@ -241,13 +257,24 @@
             } while (steamEnvironmentRefreshQueued && !pageClosed);
         })().finally(() => {
             steamEnvironmentLoad = null;
+            ui.checkSteam.disabled = false;
+            ui.checkSteam.textContent = "Check Steam again";
             if (steamEnvironmentRefreshQueued && !pageClosed) void loadSteamEnvironments();
         });
         return steamEnvironmentLoad;
     }
 
     function populateBuilds(builds) {
-        const selected = ui.build.value;
+        // Avoid rebuilding a native select while someone is using the menu.
+        const key = JSON.stringify(builds);
+        if (buildListKey === key) return;
+        const firstLoad = buildListKey === null;
+        buildListKey = key;
+        const available = builds.filter(build => build.streamingCapable !== false);
+        if (firstLoad && !preferredBuild && available.length === 1) {
+            preferredBuild = String(buildId(available[0]));
+            if (!requestedCount && ui.workspace?.dataset.demo === "true") requestedCount = "2";
+        }
         ui.build.replaceChildren();
         const placeholder = document.createElement("option");
         placeholder.value = "";
@@ -264,15 +291,21 @@
                 : buildLabel(build);
             ui.build.append(option);
         }
-        if (selected && [...ui.build.options].some(option => option.value === selected && !option.disabled)) ui.build.value = selected;
+        ui.build.value = available.some(build => String(buildId(build)) === preferredBuild) ? preferredBuild : "";
+        if (ui.build.value && requestedCount) {
+            if (supportsKcp(selectedBuild()) || supportsSteam(selectedBuild())) ui.instanceCount.value = requestedCount;
+            requestedCount = null;
+        }
         updateBuildNote();
     }
 
     function updateBuildNote() {
-        const option = ui.build.selectedOptions[0];
-        ui.buildNote.textContent = option?.dataset.reason || (ui.build.value ? "Build artifact is available for local streaming." : "");
+        const build = selectedBuild();
+        ui.buildNote.textContent = !build ? "" : supportsSteam(build) && supportsKcp(build)
+            ? "Local KCP and Steam multiplayer available." : supportsSteam(build) ? "Steam multiplayer requires a signed-in host and separate sandbox accounts."
+            : supportsKcp(build) ? "Local KCP supports a host and up to three clients."
+            : "Single player only. Rebuild with a multiplayer adapter to add clients.";
         configurePlayModes();
-        syncButtons();
     }
 
     function terminalSession(session) {
@@ -292,6 +325,16 @@
 
     function runtimeReady(session) {
         return activeSession(session) && String(session.state || "").toLowerCase() === "ready";
+    }
+
+    // The supervisor also reports unattended players. Their coordinator owns
+    // cancellation and cleanup, and they do not accept browser viewers.
+    function unattendedTest(session) {
+        switch (session?.launchProfile || session?.profile) {
+            case "arena-load-v1": return { name: "load", path: "/Loads" };
+            case "arena-soak-v1": return { name: "soak", path: "/Soaks" };
+            default: return null;
+        }
     }
 
     function latencySessions() {
@@ -391,6 +434,7 @@
         const editable = available && !latencyBusy;
         ui.latencyMin.disabled = ui.latencyMax.disabled = !editable;
         ui.latencyApply.disabled = ui.latencyReset.disabled = !editable;
+        syncPresets("delay", ui.latencyMin, ui.latencyMax, !editable);
         ui.latencyApply.textContent = latencyBusy && latencyNotice?.action === "apply" ? "Applying…" : "Apply";
         ui.latencyReset.textContent = latencyBusy && latencyNotice?.action === "reset" ? "Resetting…" : "Reset";
         renderLatencyLinks(matching?.links);
@@ -402,16 +446,11 @@
         } else if (latencyNotice?.groupId === groupId) {
             ui.latencyStatus.textContent = latencyNotice.text;
             ui.latencyStatus.className = "streaming-field-note" + (latencyNotice.error ? " streaming-latency-status-error" : "");
-        } else if (!ready) {
-            ui.latencyStatus.textContent = "No pending update.";
-            ui.latencyStatus.className = "streaming-field-note";
-        } else if (!matching) {
-            ui.latencyStatus.textContent = "No pending update.";
-            ui.latencyStatus.className = "streaming-field-note";
         } else {
             ui.latencyStatus.textContent = "No pending update.";
             ui.latencyStatus.className = "streaming-field-note";
         }
+        ui.latencyStatus.dataset.idle = String(!latencyBusy && !latencyNotice);
         if (!ready) ui.latencyApplied.textContent = "Applied target: Waiting for all KCP players to be game-ready.";
         else if (!matching) ui.latencyApplied.textContent = "Applied target: Waiting for the KCP relay status.";
         else if (matching.enabled === true)
@@ -463,7 +502,7 @@
         } finally {
             if (generation === latencyRequestGeneration) {
                 latencyBusy = false;
-                syncLatencyPanel();
+                syncButtons();
             }
         }
     }
@@ -487,48 +526,147 @@
 
     function summarizeError(error) { return error instanceof Error ? error.message : String(error); }
     function focusedTile() { return tiles.get(focusedInstanceId) || null; }
+    const presetButtons = {
+        capture: [...document.querySelectorAll("[data-capture]")],
+        delay: [...document.querySelectorAll("[data-delay]")]
+    };
+
+    function syncPresets(kind, first, second, disabled) {
+        for (const button of presetButtons[kind]) {
+            button.disabled = disabled;
+            button.setAttribute("aria-pressed", String(button.dataset[kind] === first.value + "," + second.value));
+        }
+    }
+
+    function bindPresets(kind, first, second, refresh) {
+        for (const button of presetButtons[kind]) {
+            button.addEventListener("click", () => {
+                [first.value, second.value] = button.dataset[kind].split(",");
+                refresh();
+            });
+        }
+        first.addEventListener("input", refresh);
+        second.addEventListener("input", refresh);
+    }
+
+    function captureError() {
+        const width = Number(ui.width.value), height = Number(ui.height.value);
+        if (!Number.isInteger(width) || width < 320 || width > 1920 || width % 2 ||
+            !Number.isInteger(height) || height < 180 || height > 1080 || height % 2)
+            return "Use even pixels in Capture settings. Width must be 320–1920 and height 180–1080.";
+        return "";
+    }
+
+    function syncSetup(active) {
+        const steam = usesSteamProfile();
+        const count = Number(ui.instanceCount.value);
+        const requiredBoxes = Math.max(0, count - 1);
+        const boxes = [...ui.steamSandboxOptions.querySelectorAll("input[type=checkbox]")];
+        const chosen = boxes.filter(box => box.checked && box.dataset.available === "true").length;
+        const steamReady = !steam || (steamEnvironmentsLoaded && steamEnvironments.available && chosen === requiredBoxes);
+        const hasBuilds = state.builds.some(build => build.streamingCapable !== false);
+        const invalidSize = captureError();
+        let reason = "";
+        if (active) reason = "Stop the current session before starting another.";
+        else if (busy) reason = "Starting the selected players…";
+        else if (stateError) reason = "Refresh the dashboard status before starting a session.";
+        else if (!appliedRefresh) reason = "Loading successful builds…";
+        else if (state.unattended) reason = `A ${state.unattended.name} test is using this runner. Wait for cleanup before starting streams.`;
+        else if (!ui.build.value && preferredBuild) {
+            const requested = state.builds.find(build => String(buildId(build)) === preferredBuild);
+            reason = "The requested build is unavailable for streaming." + (requested?.reason ? " " + requested.reason : "");
+        } else if (!state.builds.length) reason = "No successful builds are available.";
+        else if (!hasBuilds) reason = "None of the listed builds can stream.";
+        else if (!ui.build.value) reason = "Choose a stream-capable build.";
+        else if (!steamReady) reason = "Finish the sandbox selection before starting.";
+        else if (invalidSize) reason = invalidSize;
+        ui.start.disabled = !!reason;
+        ui.startReason.textContent = reason;
+        ui.startReason.dataset.blocked = String(!!reason && !!appliedRefresh && !busy);
+        ui.unattended.hidden = !state.unattended || !!stateError;
+        if (!ui.unattended.hidden) {
+            const { name, path, groupId } = state.unattended;
+            ui.unattended.href = path + (groupId ? "?id=" + encodeURIComponent(groupId) : "");
+            ui.unattended.textContent = `View active ${name} test`;
+        }
+        for (const field of [ui.build, ui.width, ui.height, ui.diagnostics, ui.instanceCount, ui.profile])
+            field.disabled = busy || active;
+        for (const box of boxes) box.disabled = busy || active ||
+            (steam && (!steamEnvironmentsLoaded || !steamEnvironments.available || box.dataset.available === "false" ||
+                (!box.checked && chosen >= requiredBoxes)));
+        ui.size.textContent = invalidSize ? "Check size" : ui.width.value + " × " + ui.height.value;
+        syncPresets("capture", ui.width, ui.height, busy || active);
+        ui.demo.hidden = !appliedRefresh || hasBuilds || !!stateError;
+        ui.previewGrid.dataset.count = String(count);
+        ui.previewMode.textContent = !ui.build.value ? "" : steam ? "Steam" : count === 1 ? "Single player" : "Local KCP";
+        ui.firstLabel.textContent = count === 1 ? "Single player" : "Host";
+        ui.previewHint.textContent = count === 1
+            ? "The video fits the window and keeps its original aspect ratio."
+            : "Start in the grid, then switch to Focus view to enlarge a player.";
+    }
+
+    function setTheater(enabled) {
+        ui.workspace.dataset.theater = String(enabled);
+        ui.theater.setAttribute("aria-pressed", String(enabled));
+        ui.theaterText.textContent = enabled ? "Exit theater" : "Theater";
+    }
+
     function syncButtons() {
         const all = [...tiles.values()];
-        const active = all.some(tile => activeSession(tile.record));
+        const running = all.filter(tile => activeSession(tile.record));
+        const active = running.length > 0;
         const focused = focusedTile();
-        const connected = all.filter(tile => tile.context?.socket?.readyState === WebSocket.OPEN).length;
-        const steam = usesSteamProfile();
-        const requiredBoxes = Math.max(0, Number(ui.instanceCount.value) - 1);
-        const chosenBoxes = selectedSteamSandboxes();
-        const availableBoxes = steamEnvironments.environments.filter(environment => environment?.available === true).length;
-        const steamReady = !steam || steamEnvironmentsLoaded && steamEnvironments.available &&
-            availableBoxes >= requiredBoxes && chosenBoxes.length === requiredBoxes;
-        ui.start.disabled = busy || active || !ui.build.value || !steamReady;
-        for (const field of [ui.build, ui.width, ui.height, ui.diagnostics, ui.instanceCount, ui.profile]) field.disabled = busy || active;
-        for (const checkbox of ui.steamSandboxOptions.querySelectorAll("input[type=checkbox]")) checkbox.disabled = busy || active ||
-            (steam && (!steamEnvironmentsLoaded || !steamEnvironments.available || checkbox.dataset.available === "false" ||
-                (!checkbox.checked && chosenBoxes.length >= requiredBoxes)));
-        ui.stop.disabled = stopping || !active;
-        ui.connect.disabled = busy || !all.some(tile => tile.canConnect());
-        ui.connect.textContent = connected ? connected + "/" + all.filter(tile => activeSession(tile.record)).length + " viewers connected" : "Connect viewers";
+        const live = running.filter(tile => tile.hasVideo).length;
+        const ready = running.filter(tile => runtimeReady(tile.record)).length;
         const controller = all.find(tile => tile.controlActive);
-        ui.takeover.hidden = !controller;
-        ui.takeover.textContent = controller ? "Controlling " + controller.label + " — press Escape to release." : "";
-        ui.controlStatus.textContent = controlWork
-            ? "Switching control safely; waiting for the previous runtime to release input."
-            : focused?.ui.controlStatus.textContent || "Click a player to control it. Press Escape to release.";
-        ui.noStreams.hidden = all.length !== 0;
+        if (active) sawSession = true;
+        ui.workspace.dataset.active = String(active);
+        ui.setup.hidden = ui.noStreams.hidden = active;
+        ui.session.hidden = !active;
+        ui.ended.hidden = active || busy || !sawSession || !!state.unattended;
+        ui.ended.textContent = ui.ended.hidden ? "" : "Session ended. Check the settings and start again when ready.";
+        ui.activity.hidden = !all.length;
+        ui.logLabel.textContent = focused?.label || "";
+        ui.focus.hidden = all.length <= 1;
+        if (!active || ui.focus.hidden) ui.focus.setAttribute("aria-pressed", "false");
+        if (!active) setTheater(false);
         ui.tiles.dataset.count = String(all.length);
+        ui.tiles.dataset.focus = ui.focus.getAttribute("aria-pressed");
+        ui.tiles.dataset.metrics = ui.metrics.getAttribute("aria-pressed");
+        syncSetup(active);
+        ui.stop.hidden = !active;
+        ui.stop.disabled = stopping || !active;
+        const needsReconnect = running.some(tile => tile.canRetry());
+        ui.connect.disabled = busy || !running.some(tile => tile.canConnect() || tile.canRetry());
+        ui.connect.hidden = ui.connect.disabled;
+        ui.connect.textContent = needsReconnect ? "Reconnect viewers" : "Connect viewers";
+        ui.takeover.hidden = !controller;
+        ui.takeover.textContent = controller ? "Controlling " + controller.label + " · Esc to release" : "";
+        const status = focused?.ui.controlStatus.textContent || "";
+        ui.controlStatus.hidden = !!controller && !/lock was not granted|paused|error/i.test(status);
+        ui.controlStatus.textContent = controlWork
+            ? "Switching control safely. Waiting for input release…"
+            : focused?.otherViewer ? "Another tab has this viewer. Close it and refresh here to reconnect."
+            : status && status !== "Input channel ready." ? status : "Click a player to control it. Press Esc to release.";
         for (const tile of all) tile.syncFocus();
-        ui.sessionSummary.textContent = all.length
-            ? all.length + " stream" + (all.length === 1 ? "" : "s") + " · " + connected + " viewers connected" +
-              (focused ? " · Selected: " + focused.label : "")
-            : "No active build session.";
+        const first = running[0]?.record;
+        const project = first?.projectName ? first.projectName + " · " : "";
+        const profile = first?.launchProfile || first?.profile;
+        const mode = profile === "arena-kcp" ? "Local KCP · " : profile === "arena-steam" ? "Steam · " : "";
+        const progress = ready < running.length ? ready + " of " + all.length + " players ready"
+            : live + " of " + all.length + " streaming";
+        ui.sessionSummary.textContent = !active ? "" : stopping ? "Stopping players…" : project + mode + progress;
         syncLatencyPanel();
     }
 
-    function normalizeSessions(response) {
-        if (Array.isArray(response.sessions)) return response.sessions.filter(hasSessionRecord).slice(0, 4);
+    function sessionRecords(response) {
+        if (Array.isArray(response.sessions)) return response.sessions.filter(hasSessionRecord);
         const single = response.session || response;
         return hasSessionRecord(single) ? [single] : [];
     }
 
     function applySessions(records) {
+        const previous = focusedTile();
         const wanted = new Set(records.map(record => record.instanceId));
         for (const [id, tile] of tiles) {
             const replacement = records.find(record => record.instanceId === id);
@@ -548,46 +686,62 @@
             } else tile.update(record);
         }
         if (!tiles.has(focusedInstanceId)) focusedInstanceId = tiles.keys().next().value || null;
-        if ([...tiles.values()].some(tile => activeSession(tile.record)) && ui.setup) ui.setup.open = false;
+        if (focusedTile() !== previous) renderLogs(focusedTile()?.logs || []);
         syncButtons();
     }
 
     async function refreshState() {
         const request = ++refreshRequest;
         const latencyGenerationAtRequest = latencyRequestGeneration;
-        const response = await getJson(API + "/state");
+        const query = preferredBuild ? "?buildId=" + encodeURIComponent(preferredBuild) : "";
+        let response;
+        try {
+            response = await getJson(API + "/state" + query);
+        } catch (error) {
+            if (pageClosed || request < appliedRefresh) return;
+            stateError = "Unable to refresh the session. " + summarizeError(error);
+            showAlert(stateError, "warning");
+            syncButtons();
+            throw error;
+        }
         if (pageClosed || request < appliedRefresh) return;
+        if (stateError && ui.alert.textContent === stateError) clearAlert();
+        stateError = "";
         appliedRefresh = request;
-        const sessions = normalizeSessions(response);
+        const records = sessionRecords(response);
+        const owner = records.find(record => activeSession(record) && unattendedTest(record));
+        const unattended = owner ? { ...unattendedTest(owner), groupId: owner.groupId } : null;
+        const sessions = records.filter(record => !unattendedTest(record)).slice(0, 4);
         if (response.networkLatency && typeof response.networkLatency === "object") commitLatencySnapshot(response.networkLatency);
         else if (latencyGenerationAtRequest === latencyRequestGeneration) clearLatencyForState(sessions);
-        state = { builds: Array.isArray(response.builds) ? response.builds : [], sessions };
+        state = { builds: Array.isArray(response.builds) ? response.builds : [], sessions, unattended };
         populateBuilds(state.builds);
         applySessions(state.sessions);
-        const error = response.error || state.sessions.find(session => session.error)?.error;
-        if (error) showAlert(error, "warning");
+        const error = response.error || state.sessions.find(session => session.error)?.error || "";
+        if (!error && sessionError && ui.alert.textContent === sessionError) clearAlert();
+        if (error && (!ui.alert.textContent || error !== sessionError)) showAlert(error, "warning");
+        sessionError = error;
     }
 
     async function loadState(showFailure = true) {
         try { await refreshState(); }
-        catch (error) { if (showFailure) showAlert(summarizeError(error)); }
+        catch (error) { if (showFailure && !stateError) showAlert(summarizeError(error)); }
     }
 
     async function startSession() {
-        if (busy || [...tiles.values()].some(tile => activeSession(tile.record))) return;
+        if (busy || stateError || state.unattended || [...tiles.values()].some(tile => activeSession(tile.record))) return;
         clearAlert();
         const selectedBuildId = ui.build.value;
         const width = Number(ui.width.value), height = Number(ui.height.value), instanceCount = Number(ui.instanceCount.value);
         if (!selectedBuildId) return showAlert("Choose a successful stream-capable build first.");
         if (![1, 2, 3, 4].includes(instanceCount)) return showAlert("Choose one to four player windows.");
-        if (!Number.isInteger(width) || width < 320 || width > 1920 || width % 2 ||
-            !Number.isInteger(height) || height < 180 || height > 1080 || height % 2)
-            return showAlert("Capture width must be even and 320–1920; height must be even and 180–1080 pixels.");
+        if (captureError()) return showAlert(captureError());
         const build = selectedBuild();
         const launchProfile = supportsSteam(build)
             ? supportsKcp(build) ? ui.profile.value : "arena-steam"
             : instanceCount === 1 ? "single" : "arena-kcp";
         const steamSandboxes = launchProfile === "arena-steam" ? selectedSteamSandboxes() : [];
+        if (launchProfile === "arena-kcp" && !supportsKcp(build)) return showAlert("Choose a build with local multiplayer support.");
         if (launchProfile === "arena-steam" && (instanceCount < 2 || steamSandboxes.length !== instanceCount - 1))
             return showAlert(`Steam multiplayer needs exactly ${Math.max(1, instanceCount - 1)} selected Sandboxie box${instanceCount === 2 ? "" : "es"}.`);
         const generation = ++operationGeneration;
@@ -600,7 +754,7 @@
             if (launchProfile === "arena-steam") request.steamSandboxes = steamSandboxes;
             const result = await postJson(API + "/start", request);
             if (generation !== operationGeneration || pageClosed) return;
-            const initial = normalizeSessions(result);
+            const initial = sessionRecords(result).filter(record => !unattendedTest(record)).slice(0, 4);
             if (!initial.length) throw new Error("The start response did not include session identities.");
             applySessions(initial.map(record => ({ ...record, diagnostics: record.diagnostics ?? ui.diagnostics.checked })));
             const groupId = initial[0].groupId;
@@ -621,15 +775,41 @@
             if (group.length !== instanceCount || !group.every(tile => runtimeReady(tile.record)))
                 throw new Error("Not all players became ready within 90 seconds. The group remains available to inspect or stop.");
         } catch (error) {
-            showAlert(summarizeError(error));
+            if (generation !== operationGeneration || pageClosed) return;
+            showAlert(stateError || summarizeError(error));
             await loadState(false);
-        } finally { if (generation === operationGeneration) busy = false; ui.start.textContent = "Start streams"; syncButtons(); }
+        } finally {
+            if (generation === operationGeneration) {
+                busy = false;
+                ui.start.textContent = "Start streams";
+                syncButtons();
+            }
+        }
     }
 
     async function connectViewers() {
+        if (busy) return;
+        const generation = ++operationGeneration;
+        const candidates = [...tiles.values()].filter(tile => tile.canConnect() || tile.canRetry());
+        busy = true;
         clearAlert();
-        await Promise.all([...tiles.values()].filter(tile => tile.canConnect()).map(tile => tile.connect()));
         syncButtons();
+        try {
+            const retry = candidates.filter(tile => tile.canRetry());
+            // Close only our broken viewers. The previous grant has to disappear
+            // from the supervisor before another viewer can own that player.
+            for (const tile of retry) tile.disconnect("Reconnecting viewer");
+            for (let attempt = 0; retry.length && attempt < 6; attempt++) {
+                await refreshState();
+                if (generation !== operationGeneration || pageClosed) return;
+                if (retry.every(tile => !tile.record.viewerConnected || !activeSession(tile.record))) break;
+                await new Promise(resolve => globalThis.setTimeout(resolve, 250));
+            }
+            if (generation !== operationGeneration || pageClosed) return;
+            await Promise.all(candidates.filter(tile => tile.canConnect()).map(tile => tile.connect()));
+        } finally {
+            if (generation === operationGeneration) { busy = false; syncButtons(); }
+        }
     }
 
     async function stopSession() {
@@ -654,7 +834,9 @@
             focusRevision++;
         }
         tile.ui.video.focus({ preventScroll: true });
-        renderLogs(tile.record.logs || []);
+        if (tile.ui.video.paused && tile.ui.video.srcObject)
+            void tile.ui.video.play().catch(() => showAlert("Video playback is blocked. Allow autoplay for this page, then click the player again.", "warning"));
+        renderLogs(tile.logs);
         if (!tile.canControl() || document.hidden) {
             manualIntent = false; focusRevision++;
             tile.ui.controlStatus.textContent = "Input channel is not ready. Click this player after it connects.";
@@ -720,12 +902,32 @@
         if (!Object.getOwnPropertyDescriptor(window, "playtestopsStreaming"))
             Object.defineProperty(window, "playtestopsStreaming", { configurable: false, enumerable: false, get: readDiagnosticSnapshot });
         ui.start.addEventListener("click", startSession);
-        ui.refresh.addEventListener("click", () => { loadState(true); void loadSteamEnvironments(true); });
+        ui.refresh.addEventListener("click", () => {
+            void loadState(true);
+            if (usesSteamProfile()) void loadSteamEnvironments(true);
+        });
+        ui.checkSteam.addEventListener("click", () => void loadSteamEnvironments(true));
+        bindPresets("capture", ui.width, ui.height, syncButtons);
+        bindPresets("delay", ui.latencyMin, ui.latencyMax, () => {
+            if (ui.latencyApply.disabled) return;
+            latencyNotice = { groupId: latencyGroupId, text: "Draft only. Choose Apply to change the game network." };
+            syncLatencyPanel();
+        });
+        for (const button of [ui.metrics, ui.focus]) button.addEventListener("click", () => {
+            button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+            syncButtons();
+        });
+        ui.theater.addEventListener("click", () => setTheater(ui.workspace.dataset.theater !== "true"));
+        document.addEventListener("playtestops:open-jump", () => releaseControl("Opened dashboard navigation"));
         ui.latencyApply.addEventListener("click", () => { void setNetworkLatency(true); });
         ui.latencyReset.addEventListener("click", () => { void setNetworkLatency(false); });
         ui.connect.addEventListener("click", () => connectViewers().catch(error => showAlert(summarizeError(error))));
         ui.stop.addEventListener("click", stopSession);
-        ui.build.addEventListener("change", updateBuildNote);
+        ui.build.addEventListener("change", () => {
+            preferredBuild = ui.build.value;
+            requestedCount = null;
+            updateBuildNote();
+        });
         ui.profile.addEventListener("change", () => {
             if (ui.profile.value === "single") ui.instanceCount.value = "1";
             else if (Number(ui.instanceCount.value) < 2) ui.instanceCount.value = "2";
@@ -738,12 +940,26 @@
             configurePlayModes(); syncButtons();
         });
         document.addEventListener("keydown", event => {
+            // Opening navigation already requested release. Let the dialog
+            // handle Escape even if Unity has not acknowledged that release.
+            if (document.querySelector("#jump-dialog[open]")) return;
             if (event.code === "Escape" || event.key === "Escape") {
                 if (manualIntent || controlWork || [...tiles.values()].some(tile => tile.hasLease || tile.pendingControl)) {
                     event.preventDefault();
                     releaseControl("Control released with Escape");
+                } else if (ui.workspace.dataset.theater === "true" && !event.repeat && !event.defaultPrevented) {
+                    event.preventDefault();
+                    setTheater(false);
                 }
                 return;
+            }
+            if (event.key === "Enter" && !event.repeat && !manualIntent && !controlWork) {
+                const target = [...tiles.values()].find(tile => tile.ui.video === event.target);
+                if (target) {
+                    event.preventDefault();
+                    selectTile(target);
+                    return;
+                }
             }
             focusedTile()?.onKey(event, true);
         });
@@ -762,7 +978,6 @@
             for (const tile of tiles.values()) tile.dispose("Page closed");
         });
         loadState(true);
-        loadSteamEnvironments();
         statePoll = globalThis.setInterval(() => loadState(false), 2000);
         syncButtons();
     }
@@ -798,13 +1013,17 @@
         const heading = document.createElement("div"); heading.className = "streaming-tile-heading";
         const labelNode = document.createElement("h3"); labelNode.className = "streaming-tile-label";
         const focusNode = document.createElement("span"); focusNode.className = "streaming-tile-focus";
-        heading.append(labelNode, focusNode);
+        const gameRtt = document.createElement("span");
+        gameRtt.className = "streaming-game-rtt";
+        gameRtt.title = "Game network round-trip time to the host";
+        heading.append(labelNode, gameRtt, focusNode);
         const stage = document.createElement("div"); stage.className = "streaming-stage";
         const video = document.createElement("video"); video.className = "streaming-video";
         video.id = position === 0 ? "streaming-video" : "streaming-video-" + position;
         video.dataset.instanceId = record.instanceId;
         video.autoplay = true; video.muted = true; video.playsInline = true; video.tabIndex = 0;
         video.setAttribute("aria-label", (record.label || "Player " + (position + 1)) + " live game video");
+        video.setAttribute("aria-keyshortcuts", "Enter Escape");
         const empty = document.createElement("div"); empty.className = "streaming-empty"; empty.textContent = "Waiting for this player's video";
         stage.append(video, empty);
         const metrics = document.createElement("dl"); metrics.className = "streaming-tile-metrics";
@@ -829,6 +1048,7 @@
         let viewerSocket = null, viewerGeneration = 0, viewerContext = null, peer = null, dataChannel = null;
         let input = null, controlLease = null, controlHeartbeat = 0, viewerHeartbeat = 0, statsPoll = 0;
         let hasVideo = false, pointerLockedBefore = false;
+        let transportFailure = "";
         let lastFramesDecoded = null, lastFramesAt = null, latestVideoFps = null;
         let latestVideoStats = null;
         let videoMarkerCanvas = null, videoMarkerContext = null, markerStartedAt = null, latestMarkerSampleAt = null;
@@ -847,9 +1067,14 @@
             node, ui,
             get record() { return currentSession; }, get input() { return input; }, get context() { return viewerContext; },
             get label() { return label(); }, get controlActive() { return canInput(); },
+            get logs() { return [...(currentSession.logs || []), ...latestSessionLogs]; },
+            get hasVideo() { return hasVideo && ui.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !transportFailure; },
+            get otherViewer() { return !viewerContext && currentSession.viewerConnected && activeSession(currentSession); },
             get hasLease() { return !!controlLease || releases.size > 0; }, get pendingControl() { return !!acquisition; },
-            canControl: () => !disposed && activeSession(currentSession) && viewerSocket?.readyState === WebSocket.OPEN && dataChannel?.readyState === "open",
+            canControl: () => !disposed && !transportFailure && activeSession(currentSession) && viewerSocket?.readyState === WebSocket.OPEN && dataChannel?.readyState === "open",
             canConnect: () => !disposed && runtimeReady(currentSession) && !viewerContext && !currentSession.viewerConnected,
+            canRetry: () => !disposed && runtimeReady(currentSession) && !!viewerContext && !tile.hasLease && !acquisition &&
+                (!!transportFailure || ((!tile.hasVideo || !tile.canControl()) && performance.now() - viewerContext.startedAt > 15000)),
             connect: connectViewer, update: updateRecord, snapshot: snapshot,
             requestControl: requestTileControl, releaseControl: releaseTileControl, neutralize,
             beginPointerLock,
@@ -899,12 +1124,28 @@
             const focused = focusedInstanceId === currentSession.instanceId;
             node.dataset.focused = String(focused);
             node.dataset.controlActive = String(canInput());
+            node.dataset.ready = String(tile.canControl());
+            node.dataset.video = String(tile.hasVideo);
             labelNode.textContent = label();
-            focusNode.textContent = canInput() ? "Controlling · Esc to release" : "Click to control";
+            const link = networkLatency?.groupId === currentSession.groupId && Array.isArray(networkLatency?.links)
+                ? networkLatency.links.find(item => item?.instanceId === currentSession.instanceId) : null;
+            gameRtt.hidden = !Number.isFinite(link?.gameRttMs);
+            gameRtt.textContent = gameRtt.hidden ? "" : `Game RTT ${Math.round(link.gameRttMs)} ms`;
+            focusNode.textContent = canInput() ? "Controlling · Esc to release"
+                : tile.canControl() ? "Click to control" : !activeSession(currentSession) ? "Stopped"
+                : tile.otherViewer ? "In use" : tile.canRetry() ? "Disconnected"
+                : !runtimeReady(currentSession) ? "Starting" : viewerContext ? "Connecting" : "Ready to connect";
+            ui.empty.hidden = tile.hasVideo;
+            if (!ui.empty.hidden) ui.empty.textContent = !activeSession(currentSession) ? "Player stopped"
+                : tile.otherViewer ? "A viewer is connected in another tab."
+                : tile.canRetry() ? "Choose Reconnect viewers to resume this stream."
+                : !runtimeReady(currentSession) ? currentSession.message || "Waiting for Unity to start…"
+                : viewerContext || busy ? "Waiting for video…" : "Choose Connect viewers to resume.";
         }
 
         function updateRecord(next) {
             const wasActive = activeSession(currentSession);
+            const logsChanged = currentSession.logs?.at(-1)?.sequence !== next.logs?.at(-1)?.sequence;
             currentSession = { ...next, diagnostics: next.diagnostics ?? currentSession.diagnostics,
                 // Live cursor messages are ordered on the viewer socket. An older
                 // HTTP snapshot must not replace a newer game cursor preference.
@@ -915,6 +1156,7 @@
             }
             if (!viewerContext) ui.connection.textContent = currentSession.runtimeConnected ? "Runtime ready · viewer disconnected" : fieldText(currentSession.state, "Starting");
             if (Number.isFinite(currentSession.actualWidth)) updateResolution(currentSession.actualWidth, currentSession.actualHeight);
+            if (logsChanged && focusedInstanceId === currentSession.instanceId) renderLogs(tile.logs);
             updateMarkerStatus(); syncFocus();
         }
 
@@ -1059,6 +1301,7 @@
         }
 
         function inputTransportEnded(reason) {
+            transportFailure = reason;
             if (controlLease || acquisition) { manualIntent = false; focusRevision++; }
             neutralize(reason);
             finishAcquisition(new Error(reason));
@@ -1093,6 +1336,7 @@
         }
 
         const context = {
+            startedAt: performance.now(),
             generation: ++viewerGeneration,
             sessionId: session.sessionId,
             instanceId: session.instanceId,
@@ -1102,6 +1346,7 @@
             pendingCandidates: []
         };
         viewerSocket = null;
+        transportFailure = "";
         viewerContext = context;
         let socket = null;
         ui.connect.disabled = true;
@@ -1201,14 +1446,16 @@
             const stream = event.streams?.[0] || new MediaStream([event.track]);
             ui.video.srcObject = stream;
             hasVideo = true;
-            ui.empty.hidden = true;
+            syncButtons();
             event.track.addEventListener("ended", () => {
                 if (isCurrentViewer(context) && ui.video.srcObject === stream) {
                     hasVideo = false;
                     ui.empty.hidden = false;
                     ui.connection.textContent = "Video track ended";
+                    inputTransportEnded("Video track ended");
                     stopMarkerReader();
                     updateMarkerStatus();
+                    syncButtons();
                 }
             });
             ui.video.play().catch(() => appendLog("warning", "Browser autoplay was blocked; click the video to start playback."));
@@ -1231,7 +1478,7 @@
             input.setChannel(dataChannel);
             dataChannel.addEventListener("open", () => {
                 if (!isCurrentViewer(context) || dataChannel !== event.channel) return;
-                ui.connection.textContent = "WebRTC connected · input channel ready";
+                ui.connection.textContent = "Connected";
                 syncButtons();
             });
             dataChannel.addEventListener("close", () => {
@@ -1427,8 +1674,10 @@
     }
 
     function updateResolution(width, height) {
-        const actualWidth = Number(width) || ui.video.videoWidth;
-        const actualHeight = Number(height) || ui.video.videoHeight;
+        // The sender's capture size can exceed the browser's adaptive WebRTC
+        // resolution. Prefer the decoded frame once the video is playing.
+        const actualWidth = ui.video.videoWidth || Number(width);
+        const actualHeight = ui.video.videoHeight || Number(height);
         if (actualWidth > 0 && actualHeight > 0) ui.resolution.textContent = `${actualWidth} × ${actualHeight}`;
     }
 
@@ -1621,7 +1870,7 @@
     function markerIdleStatus() {
         if (!activeSession(currentSession)) return ui.diagnostics.checked
             ? "Not measuring — start a stream" : "N/A — diagnostics disabled";
-        if (currentSession.diagnostics !== true) return "N/A — diagnostics disabled for this session";
+        if (currentSession.diagnostics !== true) return "N/A — disabled";
         if (!isCurrentViewer(viewerContext)) return "Connect the viewer to measure latency";
         if (peer && ["failed", "closed", "disconnected"].includes(peer.connectionState)) return "N/A — viewer disconnected";
         if (!hasVideo) return "Waiting for video…";
@@ -1752,7 +2001,7 @@
         function appendLog(level, message) {
             latestSessionLogs.push({ level, message: label() + ": " + message, utc: new Date().toISOString() });
             if (latestSessionLogs.length > 12) latestSessionLogs.shift();
-            if (focusedInstanceId === currentSession.instanceId) renderLogs(latestSessionLogs);
+            if (focusedInstanceId === currentSession.instanceId) renderLogs(tile.logs);
         }
 
         function snapshot() {
@@ -1781,6 +2030,10 @@
 
         input = createInput();
         node.addEventListener("click", () => selectTile(tile));
+        ui.video.addEventListener("resize", () => { if (!disposed && hasVideo) updateResolution(); });
+        ui.video.addEventListener("playing", () => {
+            if (!disposed) { updateResolution(); syncButtons(); }
+        });
         ui.video.addEventListener("pointerdown", onVideoPointerDown);
         ui.video.addEventListener("pointermove", onVideoPointerMove);
         ui.video.addEventListener("wheel", onVideoWheel, { passive: false });

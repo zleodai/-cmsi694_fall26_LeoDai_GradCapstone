@@ -8,13 +8,29 @@
 {
     <div class="alert alert-success" role="status">@notice</div>
 }
-<form method="get" class="source-controls">
-    <div class="source-control"><label for="build-project">Connected Unity project</label><select id="build-project" name="projectId" class="form-select">
-        @if (Model.SelectedProject is null) { <option value="">Choose a project</option> }
-        @foreach (var project in Model.Projects) { <option value="@project.ProjectId" selected="@(project.ProjectId == Model.SelectedProjectId)">@project.ProjectName · @project.UnityVersion</option> }
-    </select></div><button class="btn btn-primary" type="submit">Refresh configuration and history</button>
-</form>
-@if (Model.Error is not null) { <div class="empty-state load-error" role="alert">@Model.Error <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId">Refresh</a> · <a asp-page="/Builds">Use current Editor</a></div> }
+@if (Model.Projects.Count > 1 || (Model.Projects.Count == 1 && Model.SelectedProject is null))
+{
+    <form method="get" class="source-controls">
+        <div class="source-control">
+            <label for="build-project">Connected Unity project</label>
+            <select id="build-project" name="projectId" class="form-select">
+                @if (Model.SelectedProject is null) { <option value="">Choose a project</option> }
+                @foreach (var project in Model.Projects)
+                {
+                    <option value="@project.ProjectId" selected="@(project.ProjectId == Model.SelectedProjectId)">@project.ProjectName · Unity @project.UnityVersion</option>
+                }
+            </select>
+        </div>
+        <button class="btn btn-outline-secondary" type="submit">View project</button>
+    </form>
+}
+@if (Model.Error is not null)
+{
+    <div class="empty-state load-error" role="alert">
+        <p>@Model.Error</p>
+        <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId">Reload build configuration</a>
+    </div>
+}
 @if (Model.Configuration is { } configuration)
 {
     <section class="vcs-card"><h2>@configuration.ProfileName</h2><p>@configuration.ActiveTarget · @configuration.Scope</p><p><code>@configuration.ProfilePath</code></p>
@@ -29,22 +45,69 @@
             </form>
         }
         else { <p role="status">@(Model.Held ? "An active or unknown build holds this project. Open its record below to inspect or resolve it." : BuildConfigurationService.StatusMessage(configuration.ErrorCode))</p> }
-        <p class="mt-3">Local build only: no Build And Run, remote deployment, player launch, custom command or browser-supplied output path. Test/build work is mutually exclusive. A disconnect never cancels Unity and requests are never automatically replayed.</p>
+        <p class="mt-3 mb-0">The Editor builds locally. Use the build result to open compatible playtest tools. Finish any running Editor tests before starting a build.</p>
     </section>
 }
-else if (Model.Projects.Count == 0) { <div class="empty-state"><h2>No Unity Editor connected</h2><p><a asp-page="/Editors">Connect an Editor</a>. Saved build history remains available below.</p></div> }
-<section class="vcs-card"><h2>Build history <small>(latest 50)</small></h2>
-    @if (Model.History.Count == 0) { <p>No build requests saved.</p> }
+else if (Model.SelectedProject is null)
+{
+    <div class="empty-state mb-3">
+        @if (Model.Projects.Count == 0 || !string.IsNullOrEmpty(Model.SelectedProjectId))
+        {
+            <h2>@(Model.Projects.Count == 0 ? "No Unity Editor connected" : "The selected Unity project is disconnected")</h2>
+            <p>Open the project in Unity and connect its Editor to review Windows build settings or start a new build. Saved builds are available below.</p>
+            <a class="btn btn-primary" asp-page="/Editors">Open Editors</a>
+        }
+        else
+        {
+            <h2>Choose a connected project</h2>
+            <p>Select a project above to view its build configuration and start a Windows build.</p>
+        }
+    </div>
+}
+<section class="vcs-card" id="build-history">
+    <div class="vcs-section-heading">
+        <h2>Build history</h2>
+        @if (!string.IsNullOrEmpty(Model.SelectedProjectId))
+        {
+            @if (Model.AllProjects)
+            {
+                <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId" asp-fragment="build-history">Show selected project's builds</a>
+            }
+            else
+            {
+                <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId" asp-route-allProjects="true" asp-fragment="build-history">Show all projects</a>
+            }
+        }
+    </div>
+    @if (Model.History.Count == 0)
+    {
+        @if (Model.HistoryPage == 0)
+        {
+            <p>@(Model.AllProjects || string.IsNullOrEmpty(Model.SelectedProjectId) ? "No saved builds yet." : "No saved builds for this project yet.")</p>
+            @if (Model.SelectedProject is not null)
+            {
+                <p><a asp-page="/BuildSettings" asp-route-projectId="@Model.SelectedProjectId">Review Windows build settings</a>, then start a build from this page.</p>
+            }
+        }
+        else
+        {
+            <p>There are no builds on this page.</p>
+        }
+    }
     else
     {
-        <div class="vcs-table-wrap"><table class="vcs-table"><thead><tr><th>Requested (Pacific)</th><th>Project</th><th>State</th><th>Build</th></tr></thead><tbody>
+        <div class="vcs-table-wrap" tabindex="0" role="region" aria-label="Saved build history"><table class="vcs-table"><thead><tr><th>Requested (Pacific)</th><th>Project</th><th>State</th><th>Build</th></tr></thead><tbody>
             @foreach (var build in Model.History)
             {
                 <tr data-build-id="@build.Id">
                     <td>@PacificTime.FormatUtc(build.RequestedAt)</td><td>@build.ProjectName</td><td>@build.State · @build.Phase</td>
                     <td>
-                        <a asp-page="/BuildDetails" asp-route-id="@build.Id">@build.Id</a>
-                        @if (BuildDeletionService.IsTerminal(build.State))
+                        <a asp-page="/BuildDetails" asp-route-id="@build.Id">View build details</a><br /><code class="text-break">@build.Id</code>
+                        @if (DemoRegistration.IsSample(build))
+                        {
+                            <div class="mt-2"><a asp-page="/Streaming" asp-route-buildId="@build.Id" asp-route-players="2">Stream the sample</a></div>
+                        }
+                        else if (BuildDeletionService.IsTerminal(build.State))
                         {
                             <div class="mt-2"><a asp-page="/DeleteBuild" asp-route-id="@build.Id" aria-label="Review deletion of build @build.Id">Delete…</a></div>
                         }
@@ -53,4 +116,26 @@ else if (Model.Projects.Count == 0) { <div class="empty-state"><h2>No Unity Edit
             }
         </tbody></table></div>
     }
+    @if (Model.HistoryPage > 0 || Model.HasOlderHistory)
+    {
+        <nav class="vcs-pagination" aria-label="Build history pages">
+            @if (Model.HistoryPage > 0)
+            {
+                <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId" asp-route-allProjects="@Model.AllProjects" asp-route-historyPage="@(Model.HistoryPage - 1)" asp-fragment="build-history">Newer builds</a>
+            }
+            @if (Model.HasOlderHistory)
+            {
+                <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId" asp-route-allProjects="@Model.AllProjects" asp-route-historyPage="@(Model.HistoryPage + 1)" asp-fragment="build-history">Older builds</a>
+            }
+        </nav>
+    }
+</section>
+<section class="vcs-card">
+    <h2>Playtest a Windows build</h2>
+    <p>Use a compatible saved build for browser play, short player-capacity tests, or longer stability tests.</p>
+    <div class="d-flex flex-wrap gap-3">
+        <a asp-page="/Streaming">Streaming</a>
+        <a asp-page="/Loads">Load tests</a>
+        <a asp-page="/Soaks">Soak tests</a>
+    </div>
 </section>

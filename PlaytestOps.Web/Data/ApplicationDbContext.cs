@@ -4,6 +4,7 @@ using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Models;
 using PlaytestOps.Web.Soaks;
 using PlaytestOps.Web.Loads;
+using PlaytestOps.Web.Workloads;
 
 namespace PlaytestOps.Web.Data;
 
@@ -22,6 +23,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<SoakPlayerLog> SoakPlayerLogs => Set<SoakPlayerLog>();
     public DbSet<LoadRun> LoadRuns => Set<LoadRun>();
     public DbSet<LoadSample> LoadSamples => Set<LoadSample>();
+    public DbSet<SavedWorkload> WorkloadProfiles => Set<SavedWorkload>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -29,6 +31,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         Pipelines.PipelineSchema.Configure(builder);
         ConfigureBuilds(builder);
         ConfigureSoaks(builder);
+        builder.Entity<SavedWorkload>(entity =>
+        {
+            entity.Property(p => p.Name).HasMaxLength(64).UseCollation("NOCASE");
+            entity.HasIndex(p => new { p.Kind, p.Name }).IsUnique();
+        });
         builder.Entity<LoadRun>(entity =>
         {
             entity.HasIndex(run => run.RequestKey).IsUnique();

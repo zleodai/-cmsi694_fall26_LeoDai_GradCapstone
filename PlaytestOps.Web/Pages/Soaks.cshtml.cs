@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
+using PlaytestOps.Web.Workloads;
 using Microsoft.EntityFrameworkCore;
 using PlaytestOps.Web.Comparisons;
 using PlaytestOps.Web.Data;
@@ -12,17 +12,15 @@ namespace PlaytestOps.Web.Pages;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [RequestSizeLimit(16384)]
-public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator coordinator) : PageModel
+public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator coordinator) : WorkloadPage("Soak")
 {
     public IReadOnlyList<UnityBuild> Builds { get; private set; } = [];
     public IReadOnlyList<SoakRun> History { get; private set; } = [];
     public SoakDetails? Details { get; private set; }
     public bool CanCompare { get; private set; }
-    public string? Error { get; private set; }
+    public bool RequestedBuildUnavailable => CanOperate && !string.IsNullOrEmpty(BuildId) && Builds.All(build => build.Id != BuildId);
     public string? ConflictId { get; private set; }
-    public bool CanOperate => StreamingEndpoints.IsLocalRequest(HttpContext);
     [BindProperty] public string RequestKey { get; set; } = Guid.NewGuid().ToString("N");
-    [BindProperty] public string BuildId { get; set; } = "";
     [BindProperty] public int PlayerCount { get; set; } = 2;
     [BindProperty] public int DurationMinutes { get; set; } = 60;
     [BindProperty] public int Seed { get; set; } = 38;
@@ -30,10 +28,15 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
     [BindProperty] public double MemoryGrowthMiB { get; set; } = SoakThresholds.Default.MemoryGrowthMiB;
     [BindProperty] public double CpuPercent { get; set; } = SoakThresholds.Default.CpuPercent;
     [BindProperty] public double ClientP95RttMs { get; set; } = SoakThresholds.Default.ClientP95RttMs;
+    [BindProperty] public double MinimumInputsPerSecond { get; set; } = SoakThresholds.Default.MinimumInputsPerSecond;
 
-    public async Task<IActionResult> OnGetAsync(string? id, [FromServices] SoakComparisonReader comparisons, CancellationToken ct)
+    public async Task<IActionResult> OnGetAsync(string? id, [FromServices] SoakComparisonReader comparisons, CancellationToken ct, string? buildId = null)
     {
-        if (id is null) await LoadIndexAsync(ct);
+        if (id is null)
+        {
+            BuildId = buildId ?? "";
+            await LoadIndexAsync(ct);
+        }
         else if ((Details = await GetDetailsAsync(id, ct)) is null) return NotFound();
         else if (Details.Run.State == "Finished") CanCompare = await comparisons.ProjectOfAsync(id, ct) is not null;
         return Page();
@@ -59,14 +62,35 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
             firstFinding = first?.Message, findings = report?.Findings.Count, reportPath = Url.Page("/Soaks", new { id }) });
     }
 
+    protected override WorkloadProfile ReadProfile(string name)
+    {
+        var limits = SoakThresholds.Default with
+        {
+            MemoryGrowthMiB = MemoryGrowthMiB, CpuPercent = CpuPercent,
+            ClientP95RttMs = ClientP95RttMs, MinimumInputsPerSecond = MinimumInputsPerSecond
+        };
+        return new(name, [PlayerCount], Seed, RenderGraphics, Soak: new(DurationMinutes, limits));
+    }
+
+    protected override void ApplyProfile(WorkloadProfile profile)
+    {
+        var options = profile.Soak!;
+        PlayerCount = profile.Players.Single();
+        Seed = profile.Seed;
+        RenderGraphics = profile.GraphicsEnabled;
+        DurationMinutes = options.DurationMinutes;
+        MemoryGrowthMiB = options.Thresholds.MemoryGrowthMiB;
+        CpuPercent = options.Thresholds.CpuPercent;
+        ClientP95RttMs = options.Thresholds.ClientP95RttMs;
+        MinimumInputsPerSecond = options.Thresholds.MinimumInputsPerSecond;
+    }
+
     public async Task<IActionResult> OnPostStartAsync(CancellationToken ct)
     {
         if (!StreamingEndpoints.BrowserRequest(HttpContext)) return StatusCode(403);
         if (ModelState.IsValid)
         {
-            var limits = SoakThresholds.Default with { MemoryGrowthMiB = MemoryGrowthMiB, CpuPercent = CpuPercent,
-                ClientP95RttMs = ClientP95RttMs };
-            var result = await coordinator.RequestAsync(new(RequestKey, BuildId, PlayerCount, DurationMinutes, Seed, limits, RenderGraphics),
+            var result = await coordinator.RequestAsync(ReadProfile("Manual").CreateSoak(RequestKey, BuildId),
                 $"{Request.Scheme}://{Request.Host}", ct);
             if (result.Error is null) return RedirectToPage(new { id = result.RunId });
             Error = result.Error;
@@ -91,12 +115,14 @@ public sealed partial class SoaksModel(ApplicationDbContext db, SoakCoordinator 
         return RedirectToPage(new { id });
     }
 
-    private async Task LoadIndexAsync(CancellationToken ct)
+    protected override async Task LoadIndexAsync(CancellationToken ct)
     {
         if (CanOperate)
         {
-            var builds = await db.UnityBuilds.AsNoTracking().Where(b => b.State == "Succeeded" && b.ActiveTarget == "StandaloneWindows64")
-                .OrderByDescending(b => b.FinishedAt).ToListAsync(ct);
+            await LoadProfilesAsync(db, ct);
+            var builds = await db.UnityBuilds.AsNoTracking()
+                .Where(build => build.State == "Succeeded" && build.ActiveTarget == "StandaloneWindows64")
+                .OrderByDescending(build => build.FinishedAt).ThenBy(build => build.Id).ToListAsync(ct);
             Builds = builds.Where(b => StreamingArtifactValidator.SupportsLaunchProfile(b, StreamingSupervisor.SoakProfile)).ToArray();
         }
         History = await db.SoakRuns.AsNoTracking().OrderByDescending(r => r.CreatedUtc).Take(50).ToListAsync(ct);

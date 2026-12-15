@@ -4,6 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../SingleEditorVerification/AdditionalEditor.cs" Link="AdditionalEditor.cs" />
+    <Compile Include="../SingleEditorVerification/FixtureEndpoint.cs" Link="FixtureEndpoint.cs" />
     <Compile Include="../../UnityPackages/com.playtestops.editor/Editor/Source/SourceReader.cs" Link="SourceReader.cs" />
   </ItemGroup>
 </Project>

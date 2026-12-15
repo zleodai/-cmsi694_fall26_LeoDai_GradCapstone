@@ -10,10 +10,13 @@ using Microsoft.Data.Sqlite;
 var root = Path.GetFullPath(args[0]);
 var appRoot = args[1];
 var db = Path.Combine(root, "bridge-check-" + Guid.NewGuid().ToString("N") + ".db");
-var address = "http://127.0.0.1:5291";
+var endpoint = new FixtureEndpoint();
+var address = endpoint.Address;
 var logs = new List<string>();
 Process? server = null;
 var checks = 0;
+const string activeEditorHeading = "id=\"connected-title\"";
+const string previousEditorsHeading = "id=\"previous-editors\"";
 void Check(bool condition, string message) { if (!condition) throw new Exception(message); checks++; Console.WriteLine("PASS " + message); }
 async Task Start()
 {
@@ -88,7 +91,7 @@ try
     {
         var connection = new ClientWebSocket();
         connection.Options.SetRequestHeader("Authorization", "Bearer " + token);
-        await connection.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+        await connection.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
         if ((await Receive(connection)).GetProperty("type").GetString() != "session.ready")
             throw new Exception("Editor fixture did not receive its handshake.");
         return connection;
@@ -98,7 +101,7 @@ try
         connection.Abort();
         for (var attempt = 0; attempt < 50; attempt++)
         {
-            if (!(await client.GetStringAsync("/Editors")).Contains("<strong>Connected</strong>")) return;
+            if (!(await client.GetStringAsync("/Editors")).Contains(activeEditorHeading)) return;
             await Task.Delay(100);
         }
         throw new Exception("Server did not observe the fixture socket disconnect.");
@@ -121,14 +124,14 @@ try
     var otherCredential = JsonDocument.Parse(await otherPair.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;
     var heldCode = await NewCode();
     using var initialSocket = new ClientWebSocket(); var socket = initialSocket; socket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
-    await socket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(socket)).GetProperty("type").GetString() == "session.ready", "authenticated socket receives ready handshake");
     Check((await client.PostAsJsonAsync("/api/editor/pair", new { code = heldCode, projectId = otherProjectId, projectName = "Other project", unityVersion = "6000.6.0f1" })).StatusCode == HttpStatusCode.Conflict,
         "another project cannot pair while an Editor is active");
     Check((await client.PostAsJsonAsync("/api/editor/pair", Pair(heldCode))).StatusCode == HttpStatusCode.Conflict,
         "same-project pairing cannot replace an active Editor session");
     await ConnectionConflict(otherCredential, "a pre-paired second Editor cannot attach while another is active");
-    Check(Regex.Matches(await client.GetStringAsync("/Editors"), "<strong>Connected</strong>").Count == 1,
+    Check(Regex.Matches(await client.GetStringAsync("/Editors"), activeEditorHeading).Count == 1,
         "rejected pairing and socket attempts leave exactly the original Editor connected");
     var cases = new[] { new { uniqueName = "Checks/One", fullName = "Checks.One", name = "One", description = "Placeholder check", assembly = "Checks", mode = "EditMode", runState = "Runnable", skipReason = "" },
         new { uniqueName = "Checks/Two", fullName = "Checks.Two", name = "Two", description = "Placeholder check", assembly = "Checks", mode = "PlayMode", runState = "Explicit", skipReason = "Selected only" } };
@@ -145,7 +148,7 @@ try
     await Send(socket, Catalog(cases));
     Check(Scalar("SELECT COUNT(*) FROM Playtests WHERE ProjectId IS NOT NULL AND IsAvailable=1") == 2, "returning tests restore availability");
     Check((await client.GetStringAsync("/")).Contains("Connection checks"), "dashboard renders SQLite project metadata");
-    Check((await client.GetStringAsync("/Editors")).Contains("<strong>Connected</strong>"), "dashboard shows live connected state");
+    Check((await client.GetStringAsync("/Editors")).Contains(activeEditorHeading), "dashboard shows live connected state");
     // Exercise execution through the same antiforgery-protected form used by the browser.
     html = await client.GetStringAsync("/");
     anti = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
@@ -220,9 +223,9 @@ try
     await Send(socket, Update(runId, 1, "Running"));
     using var resumedSocket = new ClientWebSocket();
     resumedSocket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
-    await resumedSocket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await resumedSocket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(resumedSocket)).GetProperty("type").GetString() == "session.ready" &&
-        Regex.Matches(await client.GetStringAsync("/Editors"), "<strong>Connected</strong>").Count == 1,
+        Regex.Matches(await client.GetStringAsync("/Editors"), activeEditorHeading).Count == 1,
         "same-session reconnect replaces its old socket without admitting a second Editor");
     socket = resumedSocket;
     Check((await Send(socket, Update(runId, 2, "Passed", "Passed"))).GetProperty("type").GetString() == "run.accepted", "reconnected Editor can complete its active run");
@@ -369,7 +372,7 @@ try
     // Replace the socket while waiting: an old probe must not authorize execution.
     using var queueSocket = new ClientWebSocket(); queueSocket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
     socket.Abort();
-    await queueSocket.ConnectAsync(new Uri("ws://127.0.0.1:5291/api/editor/connect"), CancellationToken.None);
+    await queueSocket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     Check((await Receive(queueSocket)).GetProperty("type").GetString() == "session.ready", "reconnection always sends the handshake before queue messages");
     socket = queueSocket;
     var freshProbe = await Receive(socket);
@@ -406,7 +409,9 @@ try
     Check(Scalar("SELECT COUNT(*) FROM PlaytestRuns WHERE State IN ('Queued','Pending','Running')") == 0 && Scalar("SELECT COUNT(*) FROM PlaytestRuns WHERE Outcome='Interrupted'") >= 2,
         "server restart closes interrupted runs and preserves history");
     Check(Scalar("SELECT COUNT(*) FROM Playtests") == 2 && !(await client.GetStringAsync("/")).Contains("Connection checks"), "database survives server restart without reseeding while disconnected catalogs remain hidden");
-    Check((await client.GetStringAsync("/Editors")).Contains("No paired Editors yet."), "server restart clears ephemeral pairing sessions");
+    var editorsAfterRestart = await client.GetStringAsync("/Editors");
+    Check(editorsAfterRestart.Contains("id=\"pair-title\"") && !editorsAfterRestart.Contains(previousEditorsHeading) &&
+        !editorsAfterRestart.Contains(activeEditorHeading), "server restart clears ephemeral pairing sessions");
     Check(TextScalar("SELECT LogsJson FROM PlaytestRuns WHERE Id='" + loggedRunId + "'") == completeLogJson &&
         Scalar("SELECT LogsTruncated FROM PlaytestRuns WHERE Id='" + loggedRunId + "'") == 1 &&
         Scalar("SELECT DroppedLogCount FROM PlaytestRuns WHERE Id='" + loggedRunId + "'") == 7, "structured logs and truncation metadata survive server restart");
@@ -452,7 +457,7 @@ try
         Check((await client.SendAsync(staleCredential)).StatusCode == HttpStatusCode.Unauthorized,
             "re-pairing a disconnected project revokes its previous credentials");
     }
-    Check((await client.GetStringAsync("/Editors")).Contains("<strong>Disconnected</strong>") &&
+    Check((await client.GetStringAsync("/Editors")).Contains(previousEditorsHeading) &&
         !(await client.GetStringAsync("/")).Contains(RowMarker(id)), "paired Editor without an active socket does not expose its saved catalog");
     var storedStatus = Scalar("SELECT Status FROM Playtests WHERE Id=" + id);
     var storedRunCount = Scalar("SELECT COUNT(*) FROM PlaytestRuns");
@@ -475,7 +480,7 @@ try
     Scalar("DELETE FROM Playtests WHERE Id=" + unlinkedId + "; SELECT 1;");
     visibilitySocket.Abort();
     html = await WaitForView(view => !view.Contains(RowMarker(id)));
-    Check(html.Contains("No Unity Editor connected.") && (await client.GetStringAsync("/Editors")).Contains("<strong>Disconnected</strong>"),
+    Check(html.Contains("No Unity Editor connected.") && (await client.GetStringAsync("/Editors")).Contains(previousEditorsHeading),
         "socket disconnect hides rows while the paired session remains recorded");
     Check(Scalar("SELECT COUNT(*) FROM Playtests") == 2 && Scalar("SELECT COUNT(*) FROM PlaytestRuns") == storedRunCount &&
         (await client.GetStringAsync(logRoute)).Contains("LOG-EXCEPTION"), "socket disconnect preserves saved tests, attempts, and direct historical log access");

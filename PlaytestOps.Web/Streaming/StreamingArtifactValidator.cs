@@ -76,12 +76,15 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
     {
         try
         {
+            if (build.ActiveTarget != "StandaloneWindows64") return "Build a Windows 64-bit player to use the playtest tools.";
             var output = Canonical(build.OutputPath);
             if (!output.EndsWith(Path.Combine("Builds", "PlaytestOps", build.Id), StringComparison.OrdinalIgnoreCase)) return "Unapproved build output location.";
             CheckOrdinaryPath(output);
             var capability = Path.Combine(output, StreamingProtocol.CapabilityFile);
             if (!File.Exists(capability)) return "Install the streaming runtime SDK and rebuild a Windows64 player.";
             CheckOrdinaryPath(capability);
+            if (!File.Exists(build.ExecutablePath) || !File.Exists(build.ManifestPath))
+                return "This build's executable or manifest is missing. Rebuild to use the playtest tools.";
             if (new FileInfo(capability).Length is <= 0 or > 4096) return "Unsupported streaming capability marker; rebuild with the runtime SDK.";
             using var marker = JsonDocument.Parse(File.ReadAllText(capability), new JsonDocumentOptions { MaxDepth = 4 });
             if (!SupportedCapability(marker.RootElement)) return "Unsupported streaming capability marker; rebuild with the runtime SDK.";
@@ -121,7 +124,7 @@ public sealed class StreamingArtifactValidator(IServiceScopeFactory scopes)
                 root.GetProperty("revision").GetString() != build.Revision)
                 throw new InvalidDataException("The manifest does not match the successful build record.");
             JsonElement? player = null, capability = null;
-            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root))
+            foreach (var (relative, entry) in BuildManifestArtifacts.Read(root, output))
             {
                 if (relative == "Player.exe") player = entry;
                 if (relative == StreamingProtocol.CapabilityFile) capability = entry;

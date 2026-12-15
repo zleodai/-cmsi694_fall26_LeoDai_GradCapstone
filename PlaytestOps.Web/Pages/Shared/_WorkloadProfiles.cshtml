@@ -1,0 +1,41 @@
+@model PlaytestOps.Web.Pages.WorkloadPage
+@{
+    var selected = Model.Profiles.FirstOrDefault(p => p.Id == Model.ProfileId);
+}
+@if (Model.ProfileNotice != null)
+{
+    <p role="status" class="profile-notice">@Model.ProfileNotice</p>
+}
+@if (Model.Profiles.Count > 0)
+{
+    <div class="profile-bar">
+        <form method="get" class="profile-picker">
+            <input type="hidden" name="buildId" value="@Model.BuildId" />
+            <div>
+                <label class="form-label" for="profile-choice">Workload profile</label>
+                <select name="profileId" id="profile-choice" class="form-select">
+                    <option value="">Default settings</option>
+                    @foreach (var option in Model.Profiles)
+                    {
+                        <option selected="@(option.Id == Model.ProfileId)" value="@option.Id">@option.Profile.Name</option>
+                    }
+                </select>
+            </div>
+            <button class="btn btn-outline-secondary" type="submit">Apply</button>
+        </form>
+        <p class="profile-pending" role="status" hidden>Apply the selected profile to review its settings before starting or saving.</p>
+        @if (selected != null)
+        {
+            <details class="profile-remove">
+                <summary>Manage “@selected.Profile.Name”</summary>
+                <form method="post" asp-page-handler="DeleteProfile">
+                    <input type="hidden" name="ProfileId" value="@selected.Id" />
+                    <input type="hidden" name="BuildId" value="@Model.BuildId" />
+                    <p>Delete this profile from the library? Saved rules and past results keep their settings.</p>
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete profile</button>
+                </form>
+            </details>
+        }
+    </div>
+    <script src="~/js/workload-profiles.js" asp-append-version="true" defer></script>
+}

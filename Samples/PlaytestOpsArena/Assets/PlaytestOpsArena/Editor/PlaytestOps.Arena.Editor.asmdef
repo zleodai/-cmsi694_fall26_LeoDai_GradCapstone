@@ -1,0 +1,7 @@
+{
+  "name": "PlaytestOps.Arena.Editor",
+  "rootNamespace": "PlaytestOps.Arena.Editor",
+  "references": ["PlaytestOps.Arena", "Mirror", "Mirror.Components", "Mirror.Transports"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

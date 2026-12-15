@@ -50,6 +50,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
 
         // Unity Test Framework exits on completion. -quit could terminate Play Mode early.
         using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
+        if (step.Kind == "EditMode" && filter == PipelineReleaseTools.SceneChecks)
+            await PipelineReleaseTools.InstallSceneChecksAsync(isolated, ct);
         var exitCode = await RunUnityAsync(context.Binding with { Workspace = isolated.ProjectPath }, logPath,
             ["-runTests", "-testPlatform", step.Kind.ToLowerInvariant(), "-testFilter", filter, "-testResults", xmlPath], ct);
         if (!File.Exists(xmlPath))
@@ -114,6 +116,7 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (Directory.Exists(output) || File.Exists(output) || File.Exists(logPath))
             return new(false, "This step already has build output or evidence. A new run is required.");
         using var isolated = await PipelineUnityWorkspace.CreateAsync(context, ct);
+        await PipelineReleaseTools.EnsureBuildDriverAsync(isolated, ct);
         var isolatedOutput = Path.Combine(isolated.ProjectPath, "Builds", "PlaytestOps", buildId);
         var isolatedManifest = Path.Combine(isolatedOutput, "build-manifest.json");
         var requestedAt = DateTime.UtcNow;
@@ -143,14 +146,19 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (context.BuildId is not { } buildId || !await OwnsBuildAsync(context, buildId, ct))
             return new(false, "Load requires a successful build from this source revision.");
         var targets = step.Players ?? [4, 8];
-        var request = new LoadRequest(OperationId(context, "Load"), buildId, targets, HoldSeconds: 30,
+        var key = OperationId(context, "Load");
+        var request = step.Profile?.CreateLoad(key, buildId) ?? new LoadRequest(key, buildId, targets, HoldSeconds: 30,
             SettleSeconds: 15, JoinBatchSize: 4, JoinIntervalSeconds: 2, Seed: 39, new LoadThresholds());
         var start = await loads.RequestAsync(request, GetLocalOrigin(), ct);
         if (start.Error is not null || start.RunId is not { } id)
             return new(false, start.Error ?? "Load could not start.");
 
-        return await PipelineMultiplayerObservation.LoadAsync(scopes, id, targets,
-            (runId, token) => loads.CancelAsync(runId, token, waitForCleanup: true), ct);
+        // Include the full configured hold and join intervals. The overall action deadline still applies.
+        var joinSeconds = Math.Ceiling((double)request.Targets[^1] / request.JoinBatchSize) * request.JoinIntervalSeconds;
+        var seconds = request.Targets.Length * (request.HoldSeconds + request.SettleSeconds + 180d) + joinSeconds;
+        return await PipelineMultiplayerObservation.LoadAsync(scopes, id, request,
+            (runId, token) => loads.CancelAsync(runId, token, waitForCleanup: true), ct,
+            TimeSpan.FromSeconds(Math.Min(86400, 300 + seconds)));
     }
 
     private async Task<PipelineActionResult> RunSoakAsync(PipelineStep step, PipelineActionContext context, CancellationToken ct)
@@ -160,7 +168,8 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
         if (step.Players is { Length: not 1 })
             return new(false, "Choose a single player count for the soak.");
         var playerCount = step.Players?[0] ?? 2;
-        var request = new SoakRequest(OperationId(context, "Soak"), buildId, PlayerCount: playerCount,
+        var key = OperationId(context, "Soak");
+        var request = step.Profile?.CreateSoak(key, buildId) ?? new SoakRequest(key, buildId, PlayerCount: playerCount,
             DurationMinutes: step.Minutes, Seed: 38, SoakThresholds.Default);
         // Soak admission includes launch after the row is durably saved. Finish
         // admission so cancellation can always address the owned run by ID.
@@ -170,7 +179,7 @@ public sealed class UnityPipelineActions(IServiceScopeFactory scopes, BuildExecu
             return new(false, start.Error ?? "Soak could not start.",
                 ReportUrl: start.RunId is { } rejectedId && start.Status != 409 ? $"/Soaks?id={rejectedId}" : null);
 
-        return await PipelineMultiplayerObservation.SoakAsync(scopes, id, step.Minutes, playerCount,
+        return await PipelineMultiplayerObservation.SoakAsync(scopes, id, request,
             (runId, token) => soaks.CancelAsync(runId, token, waitForCleanup: true), ct);
     }
 

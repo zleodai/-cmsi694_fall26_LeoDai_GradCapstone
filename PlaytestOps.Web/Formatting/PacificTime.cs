@@ -13,6 +13,9 @@ public static class PacificTime
         ? value.ToUniversalTime()
         : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
+    public static DateTime DayStartUtc(DateOnly day) =>
+        TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), Zone);
+
     public static string FormatUtc(DateTime value, bool includeMilliseconds = false)
     {
         var utc = Utc(value);

@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
+using PlaytestOps.Web.Workloads;
 
 namespace PlaytestOps.Web.Pipelines;
 
 public sealed record PipelineBinding(string Id, string ProjectId, string Repository, string Workspace, string UnityExe, string[] Branches);
-public sealed record PipelineStep(string Kind, string? Target = null, int[]? Players = null, int Minutes = 10, string? Filter = null);
+public sealed record PipelineStep(string Kind, string? Target = null, int[]? Players = null, int Minutes = 10,
+    string? Filter = null, WorkloadProfile? Profile = null);
 public sealed record PipelineRuleInput(string Name, string BindingId, string Branch, bool Enabled, PipelineStep[] Steps);
 public sealed record PipelineChange(long Number, string Branch);
 // A null content hash identifies a versioned directory, including empty directories.

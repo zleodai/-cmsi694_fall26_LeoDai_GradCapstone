@@ -1,44 +1,143 @@
 @page
 @model PlaytestOps.Web.Pages.EditorsModel
 @{ ViewData["Title"] = "Unity Editors"; }
-<h1>Unity Editors</h1>
-<p><a asp-page="/Index">View tests</a> · <a asp-page="/Editors">Refresh connections</a></p>
-<p>Generate a code here, then enter this dashboard's address and the code in Unity's PlaytestOps window.</p>
-<p>One Unity Editor can be connected to this dashboard server at a time. All browser tabs share that Editor for live queries. Disconnect it before connecting a different Editor; saved tests, builds and logs are kept.</p>
-<p>Disconnecting does not cancel a build or playtest already running in Unity.</p>
-@if (Model.Error is not null) { <div class="empty-state load-error" role="alert">@Model.Error</div> }
-@if (Model.CanPair)
+<section class="dashboard-heading" aria-labelledby="editors-title">
+    <div>
+        <h1 id="editors-title">Unity Editors</h1>
+        <p class="page-description">One project connection is shared across all dashboard tabs.</p>
+    </div>
+    <a class="btn btn-outline-secondary" asp-page="/Editors">Refresh connections</a>
+</section>
+@if (Model.Error is not null)
 {
-    <form method="post" asp-page-handler="PairingCode">
-        <button type="submit" class="btn btn-primary" disabled="@(Model.ConnectedEditor is not null)">Generate pairing code</button>
-    </form>
+    <div class="empty-state load-error" role="alert">@Model.Error</div>
+}
+@if (Model.ConnectedEditor is { } connected)
+{
+    <section class="editor-card editor-active" aria-labelledby="connected-title">
+        <div>
+            <p class="editor-eyebrow"><span class="editor-state-dot is-connected" aria-hidden="true"></span> Connected Editor</p>
+            <h2 id="connected-title">@connected.ProjectName</h2>
+            <p>Unity @connected.UnityVersion</p>
+            <div class="editor-actions">
+                <a asp-page="/Index" class="btn btn-primary">View tests</a>
+                @if (Model.CanPair)
+                {
+                    <a asp-page="/Builds" class="btn btn-outline-secondary">Open builds</a>
+                    <a asp-page="/Scripts" class="text-action">Browse scripts →</a>
+                }
+            </div>
+        </div>
+        @if (Model.CanPair)
+        {
+            <form method="post" asp-page-handler="Disconnect">
+                <input type="hidden" name="sessionId" value="@connected.SessionId" />
+                <button type="submit" class="btn btn-outline-warning">Disconnect Editor</button>
+                <p class="form-text">Disconnect to pair another project. Work already running in Unity continues.</p>
+            </form>
+        }
+    </section>
 }
 else
 {
-    <p>Open this page through localhost on the server machine to generate a pairing code.</p>
-}
-@if (Model.PairingCode is not null)
-{
-    <div class="empty-state mt-3" role="status">
-        <h2>Pairing code: <code id="pairing-code">@Model.PairingCode</code></h2>
-        <p>Single use. Expires at @Model.ExpiresAt?.ToString("HH:mm:ss 'UTC'").</p>
-    </div>
-}
-<h2 class="mt-4">Editor connections</h2>
-@if (Model.Sessions.Count == 0) { <p>No paired Editors yet.</p> }
-@foreach (var session in Model.Sessions)
-{
-    <article class="empty-state mb-3">
-        <h3>@session.ProjectName</h3>
-        <p><strong>@(session.Connected ? "Connected" : "Disconnected")</strong> · Unity @session.UnityVersion</p>
-        <p>Project: <code>@session.ProjectId</code></p>
-        @if (session.Connected && Model.CanPair)
+    <section class="editor-card" aria-labelledby="pair-title">
+        <h2 id="pair-title">Pair an Editor</h2>
+        @if (Model.CanPair)
         {
-            <form method="post" asp-page-handler="Disconnect">
-                <input type="hidden" name="sessionId" value="@session.SessionId" />
-                <button type="submit" class="btn btn-outline-warning">Disconnect Editor</button>
-            </form>
+            <div class="editor-onboarding">
+                <ol class="pairing-steps">
+                    <li>
+                        <h3>Install the Editor package</h3>
+                        <p>Use Unity 6000.6 or later. Open <strong>Window → Package Manager</strong>, choose <strong>+ → Install package from disk</strong> and select the file in your PlaytestOps folder.</p>
+                        <code class="package-path">UnityPackages/com.playtestops.editor/package.json</code>
+                        <p class="form-text">Already installed? Go straight to the PlaytestOps menu.</p>
+                    </li>
+                    <li>
+                        <h3>Open PlaytestOps in Unity</h3>
+                        <p>Choose <strong>Tools → PlaytestOps → Open PlaytestOps</strong>. Enter the dashboard address and a one-time pairing code.</p>
+                    </li>
+                    <li>
+                        <h3>Confirm the connection</h3>
+                        <p>Select <strong>Connect to PlaytestOps</strong> in Unity. Once the project appears here, <a asp-page="/Index">open Tests</a> to see the catalog.</p>
+                    </li>
+                </ol>
+                <div class="pairing-panel">
+                    <h3>Dashboard address</h3>
+                    <div class="copy-value">
+                        <code id="dashboard-address">@(Request.Scheme)://@(Request.Host.Value)</code>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-copy-id="dashboard-address" aria-label="Copy dashboard address" hidden>Copy</button>
+                    </div>
+                    <h3>Pairing code</h3>
+                    @if (Model.PairingCode is null)
+                    {
+                        <p>Generate a code when the Unity window is ready. Each code works once and expires in five minutes.</p>
+                        <form method="post" asp-page-handler="PairingCode">
+                            <button type="submit" class="btn btn-primary">Generate pairing code</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <div id="pairing-active" data-expires="@Model.ExpiresAt?.ToUnixTimeMilliseconds()"
+                             data-check="@Url.Page("/Editors", "Connection")" data-return="@Url.Page("/Editors")">
+                            <div class="copy-value">
+                                <code class="pairing-code" id="pairing-code">@Model.PairingCode</code>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-id="pairing-code" aria-label="Copy pairing code" hidden>Copy</button>
+                            </div>
+                            <div class="pairing-timing">
+                                <span>Use once before @Model.ExpiresAt?.ToString("HH:mm:ss 'UTC'").</span>
+                                <span id="pairing-remaining" role="timer"></span>
+                            </div>
+                        </div>
+                        <p id="pairing-feedback" role="status">Waiting for Unity. Refresh connections after pairing if this page stays open.</p>
+                        <form method="post" asp-page-handler="PairingCode">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm">Generate new code</button>
+                        </form>
+                    }
+                    <span id="copy-status" class="visually-hidden" role="status"></span>
+                </div>
+            </div>
         }
-    </article>
+        else
+        {
+            <p>Open this page through localhost on the dashboard machine to generate a pairing code.</p>
+        }
+    </section>
+    @if (Model.CanPair)
+    {
+        <section class="editor-help" aria-labelledby="setup-troubleshooting">
+            <h2 id="setup-troubleshooting">Connection help</h2>
+            <details><summary>The PlaytestOps menu is missing</summary>
+                <p>Check that the Editor package appears in Package Manager, then fix any compile errors in the Unity Console. The optional runtime package only adds support for built players.</p>
+            </details>
+            <details><summary>Unity rejected my code</summary>
+                <p>Use the address shown here and a new code from this dashboard. Confirm that no other Editor is connected. If you restarted the dashboard, pair again.</p>
+            </details>
+            <details><summary>My project connected but the catalog is empty</summary>
+                <p>In Package Manager, open PlaytestOps Editor and import <strong>Bridge Smoke Tests</strong> from Samples. In the PlaytestOps window, choose <strong>Discover / refresh tests</strong> and refresh Tests here.</p>
+            </details>
+        </section>
+    }
 }
-<p>Test discovery synchronizes saved tests. Use Queue test on the dashboard. Queue positions and results update while work is active. Server restarts require pairing again.</p>
+@{
+    var previous = Model.Sessions.Where(session => !session.Connected).ToList();
+}
+@if (previous.Count > 0)
+{
+    <section class="editor-card mt-3" aria-labelledby="previous-editors">
+        <h2 id="previous-editors">Previously paired Editors</h2>
+        <ul class="editor-history">
+            @foreach (var session in previous)
+            {
+                <li><strong>@session.ProjectName</strong> <span>Unity @session.UnityVersion · Disconnected</span><code>@session.ProjectId</code></li>
+            }
+        </ul>
+    </section>
+}
+<p class="editor-connection-note">Pair again after restarting the dashboard. <a asp-page="/History">Saved results</a> remain available when Unity is closed.</p>
+@section Styles {
+    <link rel="stylesheet" href="~/css/editors.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/copy-value.js" asp-append-version="true"></script>
+    <script src="~/js/editors.js" asp-append-version="true"></script>
+}

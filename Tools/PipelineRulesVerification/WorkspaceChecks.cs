@@ -26,6 +26,7 @@ internal static class WorkspaceChecks
         var fixtureExe = Path.ChangeExtension(typeof(WorkspaceChecks).Assembly.Location, ".exe");
         var binding = new PipelineBinding("fixture", "test", "fixture@local", project, fixtureExe, ["/main"]);
         var context = new PipelineActionContext(binding, "/main", 1, "fixture", "gate", null, scratch, inputs);
+        await CheckReleaseTools(context);
 
         foreach (var (mode, filter) in new[] { ("EditMode", "Pass"), ("PlayMode", "Fail") })
         {
@@ -63,6 +64,30 @@ internal static class WorkspaceChecks
             }
             throw new InvalidOperationException("Expected workspace preparation to reject: " + reason);
         }
+    }
+
+    private static async Task CheckReleaseTools(PipelineActionContext context)
+    {
+        using var copy = await PipelineUnityWorkspace.CreateAsync(context, CancellationToken.None);
+        await PipelineReleaseTools.InstallSceneChecksAsync(copy, CancellationToken.None);
+        var tests = Path.Combine(copy.ProjectPath, "Assets", "PlaytestOpsRunnerChecks");
+        if (!File.Exists(Path.Combine(tests, "PlayerBuildScenes.cs")) ||
+            !File.Exists(Path.Combine(tests, "PlaytestOps.ReleaseChecks.asmdef")))
+            throw new InvalidOperationException("The runner is missing the source or assembly definition for its release tests.");
+        await PipelineReleaseTools.EnsureBuildDriverAsync(copy, CancellationToken.None);
+        var package = Path.Combine(copy.ProjectPath, "Packages", "com.playtestops.editor");
+        var driver = Path.Combine(package, "Editor", "BuildAutomation", "WindowsBuildExecution.cs");
+        if (!File.Exists(driver) || !File.Exists(driver + ".meta") || !File.Exists(Path.Combine(package, "package.json")) ||
+            Directory.Exists(Path.Combine(context.Binding.Workspace, "Packages", "com.playtestops.editor")))
+            throw new InvalidOperationException("The pipeline build driver or its Unity metadata was not isolated correctly.");
+
+        using var specified = await PipelineUnityWorkspace.CreateAsync(context, CancellationToken.None);
+        File.WriteAllText(Path.Combine(specified.ProjectPath, "Packages", "packages-lock.json"),
+            """{"dependencies":{"com.playtestops.editor":{"version":"0.5.1","depth":1}}}""");
+        await PipelineReleaseTools.EnsureBuildDriverAsync(specified, CancellationToken.None);
+        if (Directory.Exists(Path.Combine(specified.ProjectPath, "Packages", "com.playtestops.editor")))
+            throw new InvalidOperationException("The runner replaced a project-selected build driver.");
+        Console.WriteLine("PASS release checks and editor-only build driver ship intact and respect the project's selected package.");
     }
 
     // Invoked as a child process through the same Windows job and Unity argument path as a real test gate.

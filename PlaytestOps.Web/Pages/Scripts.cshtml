@@ -8,14 +8,17 @@
 <section class="dashboard-heading source-heading" aria-labelledby="scripts-title">
     <div>
         <h1 id="scripts-title">Project scripts</h1>
-        <p class="page-description">Saved working-copy C# source, read-only from a connected Unity Editor.</p>
+        <p class="page-description">Browse saved C# files from your connected Unity project.</p>
     </div>
+    @if (Model.SelectedProject is not null)
+    {
     <form method="get" asp-page="/Scripts">
         <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
         <input type="hidden" name="path" value="@Model.SelectedPath" />
         <input type="hidden" name="q" value="@Model.Search" />
         <button type="submit" class="btn btn-primary refresh-button">Refresh scripts</button>
     </form>
+    }
 </section>
 
 @if (Model.Projects.Count > 0)
@@ -39,31 +42,13 @@
     </form>
 }
 
-<div class="source-scope">
-    <p>Default reader folders: <code>Assets/Scripts</code> and <code>Assets/Tests</code>. Configure reader folders in Unity's <strong>Tools → PlaytestOps → Open PlaytestOps</strong> panel.</p>
-    @if (Model.Listing is { Error: null })
-    {
-        <p>Configured folders: @foreach (var root in Model.Roots) { <code>@root</code><text> </text> }</p>
-    }
-    <p>Saved <code>.cs</code> files only. Source is requested on demand and isn't saved to the PlaytestOps database. Unsaved changes aren't included. No idle polling runs on this page.</p>
-    <p>Reader folders declare which scripts you authored. Folder exclusions cannot prove authorship if vendor code is copied into an allowed folder. This view shows saved working files, not a committed repository revision.</p>
-    <details>
-        <summary>Excluded folders and reader limits</summary>
-        <p class="mt-2">Unity packages, engine files, generated files, vendor code, samples, and templates are outside the reader's scope. Excluded folder names are matched case-insensitively anywhere beneath a configured folder.</p>
-        <ul>
-            <li><code>Plugins</code>, <code>Samples</code>, <code>Samples~</code>, <code>TutorialInfo</code>, <code>Templates</code>, <code>Template</code>, <code>Examples</code>, <code>Example</code>, <code>Standard Assets</code></li>
-            <li><code>ThirdParty</code>, <code>Third-Party</code>, <code>Vendor</code>, <code>External</code></li>
-            <li><code>Packages</code>, <code>Library</code>, <code>PackageCache</code>, <code>ProjectSettings</code>, <code>UserSettings</code>, <code>Temp</code>, <code>obj</code>, <code>Logs</code>, <code>.git</code>, <code>.svn</code></li>
-        </ul>
-        <p class="mt-2">Up to 1,000 paths are listed. Files larger than 128 KiB cannot be displayed. Reader folders must be subfolders of <code>Assets</code>; selecting the entire Assets folder is disabled. Source browsing is available only through localhost on the server machine.</p>
-    </details>
-</div>
-
 @if (Model.ProjectUnavailable)
 {
     <div class="empty-state" role="status">
         <h2>The selected Unity Editor isn't connected.</h2>
-        <p>Source code has been cleared from this view. <a asp-page="/Editors">Connect the project</a> and refresh, or choose another currently connected project.</p>
+        <p>Reconnect that project to read its saved files again.</p>
+        <a asp-page="/Editors" class="btn btn-primary mt-3">Connect the project</a>
+        @if (Model.Projects.Count > 0) { <a href="#source-project" class="btn btn-outline-secondary mt-3">Choose another project</a> }
     </div>
 }
 else if (Model.Error is not null)
@@ -71,14 +56,15 @@ else if (Model.Error is not null)
     <div class="empty-state load-error" role="alert">
         <h2>Scripts couldn't be loaded.</h2>
         <p>@Model.Error</p>
-        <p class="mt-2">Check the Editor connection and its reader-folder configuration, then try Refresh scripts again.</p>
+        <p class="mt-2">Check the <a asp-page="/Editors">Editor connection</a> and its reader folders, then try again.</p>
     </div>
 }
 else if (Model.Projects.Count == 0)
 {
     <div class="empty-state">
         <h2>No Unity Editor connected.</h2>
-        <p><a asp-page="/Editors">Connect a Unity Editor</a>, then refresh to browse its user-authored scripts.</p>
+        <p>Connect your project to search its script folders and open a read-only copy of a file.</p>
+        <a asp-page="/Editors" class="btn btn-primary mt-3">Connect a Unity Editor</a>
     </div>
 }
 else if (Model.SelectedProject is null)
@@ -110,7 +96,7 @@ else if (Model.Listing is not null)
             </div>
             @if (Model.Files.Count == 0)
             {
-                <p class="source-path-empty">No filenames or paths match this search. Clear the search and choose Browse scripts.</p>
+                <p class="source-path-empty">No filenames or paths match this search. <a asp-page="/Scripts" asp-route-projectId="@Model.SelectedProjectId">Clear search</a></p>
             }
             else
             {
@@ -158,6 +144,22 @@ else if (Model.Listing is not null)
         </section>
     </div>
 }
+
+<details class="source-scope mt-3">
+    <summary>Script folders and reader limits</summary>
+    <p class="mt-2">In Unity, open <strong>Tools → PlaytestOps → Open PlaytestOps</strong> to choose reader folders under <code>Assets</code>. The defaults are <code>Assets/Scripts</code> and <code>Assets/Tests</code>.</p>
+    @if (Model.Listing is { Error: null })
+    {
+        <p>Configured folders: @foreach (var root in Model.Roots) { <code>@root</code><text> </text> }</p>
+    }
+    <p>The reader displays the last saved working copy of each <code>.cs</code> file. It can list up to 1,000 paths and open files up to 128 KiB. Open the dashboard on localhost to browse source.</p>
+    <p>Unity packages, engine files, generated files, vendor code, samples, and templates are excluded by folder name. These names are matched at any depth, ignoring case.</p>
+    <ul>
+        <li><code>Plugins</code>, <code>Samples</code>, <code>Samples~</code>, <code>TutorialInfo</code>, <code>Templates</code>, <code>Template</code>, <code>Examples</code>, <code>Example</code>, <code>Standard Assets</code></li>
+        <li><code>ThirdParty</code>, <code>Third-Party</code>, <code>Vendor</code>, <code>External</code></li>
+        <li><code>Packages</code>, <code>Library</code>, <code>PackageCache</code>, <code>ProjectSettings</code>, <code>UserSettings</code>, <code>Temp</code>, <code>obj</code>, <code>Logs</code>, <code>.git</code>, <code>.svn</code></li>
+    </ul>
+</details>
 
 @section Styles {
     <link rel="stylesheet" href="~/css/syntax.css" asp-append-version="true" />

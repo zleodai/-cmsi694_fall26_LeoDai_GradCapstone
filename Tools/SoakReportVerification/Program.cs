@@ -24,7 +24,7 @@ SoakSample[] Samples()
             RunId = run.Id, Sequence = tick, PlayerIndex = index, Utc = start.AddSeconds(5 * tick),
             ElapsedSeconds = 5 * tick, PrivateBytes = 128L * 1024 * 1024, CpuPercent = tick == 0 ? null : 8,
             GameRttUtc = index == 0 ? null : start.AddSeconds(5 * tick), GameRttMs = index == 0 ? null : 20,
-            ActivityCycles = tick, CheckpointHash = 4_200_000_000L + tick, AcceptedInputs = 5 * tick, AuthoritativeShots = tick,
+            ActivityCycles = tick, CheckpointHash = 4_200_000_000L + tick, AcceptedInputs = 150 * tick, AuthoritativeShots = tick,
             Errors = 0, Disconnects = 0, DroppedEvents = 0
         })).ToArray();
 }
@@ -37,6 +37,11 @@ SoakRunReport With(Action<SoakSample[]> mutate)
 }
 var good = With(_ => { });
 Require(good.Verdict == "Passed" && good.Findings.Count == 0, "Complete run should pass.");
+Require(good.HasPerformanceEvidence() && good.Players.All(p => p is { LowestWindowInputsPerSecond: 30,
+    LongestGapSeconds: 5, MemoryTrendMiBPerMinute: 0, PeakGrowthMiB: 0 }), "A qualified run records its per-player baselines and weakest rate.");
+Require((good with { PolicyVersion = 0 }).HasPerformanceEvidence() == false &&
+    JsonSerializer.Deserialize<SoakRunReport>(JsonSerializer.Serialize(good))!.HasPerformanceEvidence(),
+    "Old results stay readable but only a report with actual evidence is accepted.");
 Require(good.Players[0].P95GameRttMs == null && good.Players[1].P95GameRttMs == 20, "RTT is remote-only.");
 Require(good.PeakGroupPrivateMiB == 256, "Group memory should sum aligned participant readings.");
 Require(SoakReport.Build(run, []).Verdict == "Inconclusive", "Absent participants cannot pass.");
@@ -54,6 +59,38 @@ Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds 
     .Findings.Any(f => f.Metric == "Private memory growth" && f.Observed == 300), "Post-warmup growth should be in MiB.");
 Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds < 30)) s.PrivateBytes = 0; }).Verdict == "Passed",
     "Warmup memory should not count towards growth.");
+var drift = With(samples => { foreach (var s in samples) s.PrivateBytes += (long)s.ElapsedSeconds * 1024 * 1024; });
+Require(drift.Players[0].MemoryTrendMiBPerMinute == 60 && drift.Players[0].PeakGrowthMiB == 270,
+    "Trend uses elapsed time and starts after warmup.");
+var recovered = With(samples =>
+{
+    foreach (var s in samples.Where(s => s.PlayerIndex == 1 && s.ElapsedSeconds is >= 100 and <= 145))
+        s.PrivateBytes += 300L * 1024 * 1024;
+});
+Require(recovered.Verdict == "Failed" && recovered.Players[1].MemoryGrowthMiB == 0 &&
+    recovered.Findings.Any(f => f is { Metric: "Sustained private memory growth", PlayerIndex: 1, ElapsedSeconds: 130 }),
+    "A prolonged breach cannot be hidden by a final return to baseline.");
+Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds == 120)) s.PrivateBytes += 300L * 1024 * 1024; }).Verdict == "Passed",
+    "An isolated memory peak is distinguishable from sustained growth.");
+var weak = With(samples =>
+{
+    foreach (var s in samples.Where(s => s.PlayerIndex == 1 && s.ElapsedSeconds is >= 60 and < 105))
+        s.AcceptedInputs = 1800 + (long)s.ElapsedSeconds - 60;
+});
+Require(weak.Verdict == "Failed" && weak.Findings.Any(f => f is { Metric: "Confirmed input rate", Observed: 1, PlayerIndex: 1 }),
+    "Continuous low activity below budget fails even if the player later recovers.");
+Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds < 30)) s.AcceptedInputs = (long)s.ElapsedSeconds; }).Verdict == "Passed",
+    "The warmup does not affect the post-warmup minimum input rate.");
+var gap = With(samples => { foreach (var s in samples.Where(s => s.PlayerIndex == 0 && s.ElapsedSeconds is >= 100 and <= 110)) s.PrivateBytes = null; });
+Require(gap.Verdict == "Inconclusive" && gap.Players[0].CoveragePercent > 90 &&
+    gap.Findings.Any(f => f is { Metric: "Memory gap", Observed: 20, ElapsedSeconds: 115 }),
+    "Coverage cannot hide a long continuous absence.");
+Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds >= 285)) s.AcceptedInputs = null; }).Verdict == "Inconclusive",
+    "A blind spot at the very end also counts.");
+Require(With(samples => { foreach (var s in samples.Where(s => s.PlayerIndex == 1 && s.ElapsedSeconds == 100)) s.GameRttMs = 280; })
+    .Players[1] is { P95GameRttMs: 20, P99GameRttMs: 280 }, "Tail latency is separately reported.");
+Require((SoakThresholds.Default with { MinimumInputsPerSecond = 0 }).ValidationError() is not null &&
+    (SoakThresholds.Default with { MinimumInputsPerSecond = double.NaN }).ValidationError() is not null, "Workload gates cannot be disabled by invalid numbers.");
 Require(With(samples => { foreach (var s in samples.Where(s => s.PlayerIndex == 1)) s.GameRttMs = 251; })
     .Findings.Any(f => f.Metric == "Client p95 RTT" && f.PlayerIndex == 1), "Client aggregate should carry its own slot.");
 Require(With(samples => { foreach (var s in samples.Where(s => s.ElapsedSeconds >= 60)) s.AuthoritativeShots = 12; })

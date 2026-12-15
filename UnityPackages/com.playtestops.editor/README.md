@@ -19,7 +19,7 @@ The package depends only on Unity Test Framework. Player streaming is an optiona
 ## Connect and run tests
 
 1. Run a compatible PlaytestOps dashboard locally and open its **Editors** page.
-2. Generate a pairing code. In Unity, open **Tools > PlaytestOps > Open PlaytestOps**, enter the dashboard origin and code, then connect. Match the port to your dashboard; the package's default is `http://localhost:5282`.
+2. Generate a pairing code. In Unity, open **Tools > PlaytestOps > Open PlaytestOps**, enter the dashboard address and code, then connect. The first connection defaults to `http://localhost:5286`, the launcher's port. Unity remembers your last successful address. Use **Copy dashboard address** on **Editors** if you choose another port or run the `http` development profile (5282).
 3. Choose **Discover / refresh tests** in Unity and refresh the dashboard. Queue a discovered test from the dashboard or run one selected case in Unity.
 4. Read the result and captured debug, warning, error, assert, and exception logs. Local JSON/XML reports are stored under `Library/PlaytestOps/Runs` in the Unity project.
 

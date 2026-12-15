@@ -1,0 +1,42 @@
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Build.Profile;
+using UnityEditor.SceneManagement;
+
+namespace PlaytestOps.ReleaseChecks
+{
+    public class PlayerBuildScenes
+    {
+        private static string[] EnabledScenes()
+        {
+            var profile = BuildProfile.GetActiveBuildProfile();
+            var settings = profile == null ? EditorBuildSettings.scenes : profile.GetScenesForBuild();
+            var paths = settings.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
+            Assert.That(paths, Is.Not.Empty, "Enable at least one scene for the Windows player.");
+            return paths;
+        }
+
+        [Test]
+        public void AllEnabledScenesResolveToDistinctAssets()
+        {
+            var scenes = EnabledScenes();
+            CollectionAssert.AllItemsAreUnique(scenes.Select(path => AssetDatabase.AssetPathToGUID(path)).ToArray());
+            foreach (var path in scenes)
+                Assert.That(AssetDatabase.LoadAssetAtPath<SceneAsset>(path), Is.Not.Null, path);
+        }
+
+        [Test]
+        public void FirstEnabledSceneOpensWithAnActiveRoot()
+        {
+            var path = EnabledScenes()[0];
+            var scene = EditorSceneManager.OpenPreviewScene(path);
+            try
+            {
+                Assert.That(scene.IsValid() && scene.isLoaded, Is.True, path);
+                Assert.That(scene.GetRootGameObjects().Any(root => root.activeSelf), Is.True, path);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+    }
+}

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -25,7 +24,8 @@ if (!File.Exists(buildDll))
 }
 Directory.CreateDirectory(root);
 var database = Path.Combine(root, "build-execution-check-" + Guid.NewGuid().ToString("N") + ".db");
-var address = "http://127.0.0.1:5296";
+var endpoint = new FixtureEndpoint();
+var address = endpoint.Address;
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 var serverLogs = new List<string>();
 var checks = 0;
@@ -61,7 +61,6 @@ static string Hidden(string html, string name) => WebUtility.HtmlDecode(
 
 async Task StartServer()
 {
-    using (var probe = new TcpListener(IPAddress.Loopback, 5296)) probe.Start();
     var start = new ProcessStartInfo("dotnet")
     {
         WorkingDirectory = appRoot,
@@ -84,7 +83,8 @@ async Task StartServer()
     server.BeginOutputReadLine();
     server.BeginErrorReadLine();
     using var readiness = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-    for (var attempt = 0; attempt < 100; attempt++)
+    var startup = Stopwatch.StartNew();
+    while (startup.Elapsed < TimeSpan.FromSeconds(45))
     {
         if (server.HasExited) throw new InvalidOperationException("Isolated dashboard exited during startup; inspect the retained server log.");
         try
@@ -93,9 +93,10 @@ async Task StartServer()
             if (response.IsSuccessStatusCode) return;
         }
         catch (HttpRequestException) { }
+        catch (TaskCanceledException) { } // Individual probe timed out during cold database startup.
         await Task.Delay(100);
     }
-    throw new TimeoutException("Isolated dashboard did not start on port 5296.");
+    throw new TimeoutException("Isolated dashboard did not start on " + address);
 }
 
 void StopServer()
@@ -133,13 +134,24 @@ async Task<(string SessionId, string Bearer, ClientWebSocket Socket)> Pair(HttpC
     var socket = new ClientWebSocket();
     sockets.Add(socket);
     socket.Options.SetRequestHeader("Authorization", "Bearer " + bearer);
-    await socket.ConnectAsync(new Uri(address.Replace("http://", "ws://") + "/api/editor/connect"), CancellationToken.None);
+    await socket.ConnectAsync(endpoint.EditorSocket, CancellationToken.None);
     var hello = await Receive(socket);
     Check(hello.GetProperty("type").GetString() == "session.ready" &&
         hello.GetProperty("projectId").GetString() == projectId && hello.GetProperty("sessionId").GetString() == sessionId,
         "authenticated fixture Editor owns exactly its paired project session");
     projectForSocket[socket] = projectId;
     return (sessionId, bearer, socket);
+}
+
+async Task Disconnect(HttpClient client, ClientWebSocket socket)
+{
+    socket.Abort();
+    for (var attempt = 0; attempt < 50; attempt++)
+    {
+        if (!(await client.GetStringAsync("/Editors")).Contains("id=\"connected-title\"")) return;
+        await Task.Delay(100);
+    }
+    throw new TimeoutException("The fixture Editor did not disconnect.");
 }
 
 async Task<JsonElement> SettingsRequest(ClientWebSocket socket, string projectId)
@@ -200,6 +212,8 @@ async Task<JsonElement> StartBuild(HttpClient client, ClientWebSocket socket, st
         fields["outputPath"] = "C:\\Outside\\UserChosen";
         fields["executablePath"] = "C:\\Outside\\malware.exe";
         fields["buildId"] = Guid.NewGuid().ToString("N");
+        fields["autoRun"] = "true";
+        fields["runAfterBuild"] = "true";
     }
     var post = client.PostAsync("/Builds?handler=Start", new FormUrlEncodedContent(fields));
     if (!expectDispatch)
@@ -218,6 +232,8 @@ async Task<JsonElement> StartBuild(HttpClient client, ClientWebSocket socket, st
     Check(command.GetProperty("revision").GetString() == revision, "Editor receives the exact reviewed configuration revision");
     Check(!command.TryGetProperty("outputPath", out _) && !command.TryGetProperty("executablePath", out _) && !command.TryGetProperty("executableName", out _),
         "browser cannot supply a build path or executable name to Unity");
+    Check(!command.TryGetProperty("autoRun", out _) && !command.TryGetProperty("runAfterBuild", out _),
+        "the build request cannot start a player automatically");
     using var response = await post;
     Check(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther && response.Headers.Location?.ToString().Contains(buildId, StringComparison.Ordinal) == true,
         "accepted build redirects to its immutable history record");
@@ -309,9 +325,9 @@ try
     { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(40) };
 
     var projectA = Guid.NewGuid().ToString("N");
-    var projectB = Guid.NewGuid().ToString("N");
+    var alternate = await AdditionalEditor.PrepareAsync(client);
+    var projectB = alternate.ProjectId;
     var editorA = await Pair(client, projectA, "Build fixture A");
-    var editorB = await Pair(client, projectB, "Build fixture B");
 
     using (var remote = new HttpRequestMessage(HttpMethod.Get, "/Builds?projectId=" + projectA))
     {
@@ -322,8 +338,10 @@ try
     }
 
     var initial = await LoadBuildPage(client, editorA.Socket, projectA);
-    Check(initial.Html.Contains("Build Windows player", StringComparison.Ordinal) && initial.Html.Contains("Local build only", StringComparison.Ordinal),
-        "dashboard exposes local Windows build and its no-run/no-user-path boundary");
+    Check(initial.Html.Contains("Build Windows player", StringComparison.Ordinal) &&
+        initial.Html.Contains("The Editor builds locally.", StringComparison.Ordinal) &&
+        initial.Html.Contains("Every request gets a new, preserved output folder.", StringComparison.Ordinal),
+        "dashboard identifies the local Windows build and its isolated output folder");
     Check(!initial.Html.Contains("BuildToken", StringComparison.OrdinalIgnoreCase), "start page contains no build capability token");
     Check(!initial.Html.Contains("name=\"outputPath\"", StringComparison.OrdinalIgnoreCase) && !initial.Html.Contains("name=\"executablePath\"", StringComparison.OrdinalIgnoreCase),
         "browser form has no output or executable path input");
@@ -352,7 +370,7 @@ try
     })))
     {
         Check(wrongProject.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest, "build request key cannot be replayed against another project");
-        Check(!await HasMessageSoon(editorA.Socket) && !await HasMessageSoon(editorB.Socket), "cross-project form replay dispatches to neither Editor");
+        Check(!await HasMessageSoon(editorA.Socket), "cross-project form replay never dispatches to the active Editor");
     }
 
     var fixture = await PublishTest(client, editorA.Socket);
@@ -394,7 +412,7 @@ try
     var buildCommandA = await StartBuild(client, editorA.Socket, projectA, editorA.SessionId, initial.Anti, initial.Revision, initial.RequestKey, injectUserPaths: true);
     var buildIdA = buildCommandA.GetProperty("buildId").GetString()!;
     var buildTokenA = buildCommandA.GetProperty("buildToken").GetString()!;
-    Check(!await HasMessageSoon(editorB.Socket), "selected project's build command is not broadcast to another connected Editor");
+    Check(await alternate.IsBlockedAsync(client), "the selected Editor cannot be replaced while its build is running");
     var outA = OutputPath("A", buildIdA);
     await SendUpdate(editorA.Socket, BuildUpdate(buildIdA, buildTokenA, 1, "Running", "A", phase: "Preparing output"), "first build update");
 
@@ -412,7 +430,6 @@ try
 
     var badToken = await SendUpdate(editorA.Socket, BuildUpdate(buildIdA, new string('0', 64), 2, "Failed", "A", message: "foreign"), "wrong build token", expectError: true);
     Check(badToken.GetProperty("buildId").GetString() == buildIdA, "wrong token rejection remains bound to the requested build");
-    await SendUpdate(editorB.Socket, BuildUpdate(buildIdA, buildTokenA, 2, "Failed", "B", message: "cross-project"), "cross-project build update", expectError: true);
 
     await SendUpdate(editorA.Socket, BuildUpdate(buildIdA, buildTokenA, 2, "Running", "A", outputPath: "C:/Fixture/Alternate/Builds/PlaytestOps/" + buildIdA,
         executablePath: "C:/Fixture/Alternate/Builds/PlaytestOps/" + buildIdA + "/Player.exe", manifestPath: "C:/Fixture/Alternate/Builds/PlaytestOps/" + buildIdA + "/build-manifest.json"),
@@ -461,7 +478,11 @@ try
     Check(duplicate.GetProperty("sequence").GetInt32() == 5 && duplicate.GetProperty("logSequence").GetInt32() == 201,
         "duplicate sequence is idempotent and cannot overwrite newer state/logs");
 
-    // Project B can build concurrently while A is active; project ownership must not bleed between sessions.
+    // The reservation belongs to A even if the only live Editor switches to B.
+    await Disconnect(client, editorA.Socket);
+    var editorB = await Pair(client, projectB, "Build fixture B");
+    await SendUpdate(editorB.Socket, BuildUpdate(buildIdA, buildTokenA, 7, "Failed", "B", message: "cross-project"),
+        "a new active Editor cannot update another project's reserved build", expectError: true);
     var initialB = await LoadBuildPage(client, editorB.Socket, projectB);
     var buildCommandB = await StartBuild(client, editorB.Socket, projectB, editorB.SessionId, initialB.Anti, initialB.Revision, initialB.RequestKey);
     var buildIdB = buildCommandB.GetProperty("buildId").GetString()!;
@@ -551,7 +572,9 @@ try
     await SendUpdate(editorB.Socket, BuildUpdate(countBuildId, countBuildToken, countWireSequence + 1, "Failed", "B",
         outputPath: countPath, totalErrors: 1, phase: "Fixture cap complete"), "aggregate log-count fixture closes");
 
-    // A build lock excludes tests on the same project while another project's build proceeds.
+    await Disconnect(client, editorB.Socket);
+    editorA = await Pair(client, projectA, "Build fixture A");
+    Check(!await HasMessageSoon(editorA.Socket), "switching back to the first project never replays an active build");
     using (var duringBuild = await RequestTest(client, fixture.TestId, fixture.Anti))
     {
         Check(duringBuild.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, "active build request returns the normal dashboard redirect");
@@ -630,6 +653,7 @@ try
     Check(reconciled.GetProperty("build").GetProperty("state").GetString() == "Succeeded", "reconciled terminal result replaces Unknown with confirmed success");
 
     // A separate Unknown can only be released by the explicit antiforgery-protected operator action.
+    await Disconnect(client, resumedA.Socket);
     var resumedB = await Pair(client, projectB, "Build fixture B resumed");
     var formB2 = await LoadBuildPage(client, resumedB.Socket, projectB);
     var commandB2 = await StartBuild(client, resumedB.Socket, projectB, resumedB.SessionId, formB2.Anti, formB2.Revision, formB2.RequestKey);

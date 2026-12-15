@@ -14,6 +14,13 @@ public class EditorsModel(BridgeRegistry registry) : PageModel
     public SessionView? ConnectedEditor => Sessions.FirstOrDefault(session => session.Connected);
     public bool CanPair => BridgeRegistry.IsLocalOperator(HttpContext);
     public void OnGet() => Sessions = registry.List();
+    public IActionResult OnGetConnection()
+    {
+        if (!CanPair) return StatusCode(403);
+        // During pairing the browser needs the socket state, never the owner's identity or credentials.
+        return new JsonResult(new { connected = registry.ConnectedEditor() is not null });
+    }
+
     // Razor Pages validates the form's antiforgery token automatically.
     public IActionResult OnPostPairingCode()
     {

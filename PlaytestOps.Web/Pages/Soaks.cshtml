@@ -3,6 +3,7 @@
 @using PlaytestOps.Web.Formatting
 @{ ViewData["Title"] = "Soak tests"; }
 @section Styles {
+    <link rel="stylesheet" href="~/css/workloads.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/soaks.css" asp-append-version="true" />
 }
 @section Scripts {
@@ -82,23 +83,29 @@ else
             @if (Model.ConflictId is not null) { <a asp-page="/Soaks" asp-route-id="@Model.ConflictId">View run</a> }
         </div>
     }
+    @if (Model.RequestedBuildUnavailable)
+    {
+        <p class="alert alert-warning" role="status">The requested build is unavailable for this test. <a asp-page="/Builds">Open Builds</a></p>
+    }
     <div class="soak-index-grid">
     <section class="vcs-card soak-launch"><h2>New run</h2>
     @if (!Model.CanOperate)
     {
         <p>Start or cancel a run on the dashboard machine. You can follow active runs and open saved reports here.</p>
     }
-    else if (Model.Builds.Count == 0)
-    {
-        <p>No soak-capable Windows builds are available. Build the KCP arena with the runtime package and its soak adapter, then open this page again.</p>
-        <a asp-page="/Builds">View builds</a>
-    }
     else
     {
+        <partial name="_WorkloadProfiles" model="Model" />
+        @if (Model.Builds.Count == 0)
+        {
+            <p class="profile-empty">Save a profile now or <a asp-page="/Builds">build the KCP arena</a> with its soak adapter to start a run.</p>
+        }
         <form method="post" asp-page-handler="Start">
             <input type="hidden" asp-for="RequestKey" />
             <label class="form-label" asp-for="BuildId">Approved Windows build</label>
-            <select class="form-select mb-3" asp-for="BuildId" required>
+            <select class="form-select mb-3" asp-for="BuildId" disabled="@(Model.Builds.Count == 0)" required>
+                @if (Model.Builds.Count == 0) { <option value="">No compatible builds</option> }
+            @if (Model.RequestedBuildUnavailable) { <option value="" selected>Choose an eligible build</option> }
                 @foreach (var build in Model.Builds) { <option value="@build.Id">@build.ProjectName · @PacificTime.FormatUtc(build.RequestedAt) · @build.Id</option> }
             </select>
             <div class="row g-3">
@@ -108,15 +115,17 @@ else
             </div>
             <label class="soak-render-option"><input asp-for="RenderGraphics" /> Enable rendering for GPU measurements</label>
             <p class="soak-field-note">Headless runs measure CPU, memory and game ping. Rendering also exercises the GPU when Windows exposes per-player counters.</p>
-            <details class="my-3"><summary>Scenario and limits</summary>
-                <p>Each arena player moves, turns and fires. New runs sample once per second. More than 30 seconds of stalled activity, unexpected departures or Unity errors fail the run.</p>
+            <details class="my-3"><summary>Advanced scenario and thresholds</summary>
+                <p>Each arena player moves, turns and fires. After a 30-second warmup, the server must keep accepting inputs from every player. An unexpected departure or Unity error fails the run.</p>
                 <div class="row g-3">
+                    <div class="col-sm-4"><label class="form-label" asp-for="MinimumInputsPerSecond">Minimum accepted inputs per player per second</label><input class="form-control" type="number" asp-for="MinimumInputsPerSecond" min="0.01" step="any" required /></div>
                     <div class="col-sm-4"><label class="form-label" asp-for="MemoryGrowthMiB">Memory growth after warmup (MiB)</label><input class="form-control" type="number" asp-for="MemoryGrowthMiB" min="0" step="any" required /></div>
                     <div class="col-sm-4"><label class="form-label" asp-for="CpuPercent">Sustained process CPU (%)</label><input class="form-control" type="number" asp-for="CpuPercent" min="0" max="100" step="any" required /></div>
                     <div class="col-sm-4"><label class="form-label" asp-for="ClientP95RttMs">Client p95 game RTT (ms)</label><input class="form-control" type="number" asp-for="ClientP95RttMs" min="0" step="any" required /></div>
                 </div>
             </details>
-            <button type="submit" class="btn btn-primary">Start soak test</button>
+            <button type="submit" class="btn btn-primary" disabled="@(Model.Builds.Count == 0)">Start soak test</button>
+            <partial name="_SaveWorkload" model="Model" />
         </form>
     }
     </section>

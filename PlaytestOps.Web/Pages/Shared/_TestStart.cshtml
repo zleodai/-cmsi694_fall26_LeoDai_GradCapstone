@@ -1,0 +1,99 @@
+@model PlaytestOps.Web.Pages.TestListViewModel
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@{
+    var saved = Model.SavedWork;
+    var demo = !string.IsNullOrWhiteSpace(Configuration["PlaytestOps:DemoProject"]);
+    var demoPort = Context.Request.Host.Port == 5287 ? 5288 : 5287;
+}
+<div class="test-start">
+    <section class="connect-project" aria-labelledby="test-connect-title">
+        <div class="start-kicker">
+            <span class="editor-state-dot" aria-hidden="true"></span>
+            No Unity Editor connected.
+        </div>
+        <h2 id="test-connect-title">Connect your Unity project</h2>
+        <p>Pair the Editor once per session to discover tests, read scripts and build a Windows player.</p>
+        @if (Model.CanRun)
+        {
+            <a asp-page="/Editors" class="btn btn-primary">
+                Connect a Unity Editor
+                <svg class="action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+            </a>
+            <a class="text-action" href="@Url.Page("/Index")">Check connection</a>
+        }
+        else
+        {
+            <p class="operator-note">Open PlaytestOps on the dashboard machine to connect an Editor. You can review saved results here.</p>
+        }
+    </section>
+    @if (Model.CanRun)
+    {
+        <section class="sample-start" aria-labelledby="sample-start-title">
+            <svg class="launch-mark" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 5h12a3 3 0 013 2l2 10a2.5 2.5 0 01-4.5 2L15 15H9l-3.5 4A2.5 2.5 0 011 17L3 7a3 3 0 013-2ZM6 10h4m-2-2v4m7-1h.25M18 9h.25"/></svg>
+            @if (demo)
+            {
+                <h2 id="sample-start-title">PlaytestOps Arena</h2>
+                <p>Stream a local match or run a load or soak test without opening Unity. Demo results stay in a separate history.</p>
+                <a asp-page="/Streaming" class="btn btn-outline-secondary">Open Streaming</a>
+            }
+            else if (saved?.HasSuccessfulBuild == true)
+            {
+                <h2 id="sample-start-title">Play a saved build</h2>
+                <p>Choose a compatible Windows build in Streaming. You can play and switch between players with the Editor closed.</p>
+                <a asp-page="/Streaming" class="btn btn-outline-secondary">Open Streaming</a>
+            }
+            else
+            {
+                <h2 id="sample-start-title">Try the multiplayer arena</h2>
+                <p>Run this in PowerShell from the PlaytestOps folder. The demo opens a separate dashboard with its own history.</p>
+                <div class="copy-value">
+                    <code id="demo-command">.\Start-PlaytestOps.ps1 -Demo -Port @demoPort -OpenBrowser</code>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-copy-id="demo-command" aria-label="Copy demo command" hidden>Copy</button>
+                </div>
+                <span id="copy-status" class="visually-hidden" role="status"></span>
+                <details class="demo-help">
+                    <summary>Demo requirements</summary>
+                    <p>In the packaged version, you can also double-click <code>Try-Arena.cmd</code>. The bundled player needs no Unity or .NET installation.</p>
+                    <p>From source, install Unity 6000.6.0f1 with Windows build support and connect to the internet for the first build.</p>
+                    <p>When setup finishes, choose <strong>Streaming</strong> in the demo dashboard.</p>
+                </details>
+            }
+        </section>
+    }
+</div>
+@if (saved is not null)
+{
+    <nav class="saved-test-work" aria-labelledby="saved-work-title">
+        <div class="saved-work-heading">
+            <h2 id="saved-work-title">Review saved work</h2>
+            @if (saved.Failures > 0)
+            {
+                <a asp-page="/History" asp-route-kind="test" asp-route-status="failed" class="test-failure-link">
+                    @saved.Failures failed @(saved.Failures == 1 ? "attempt" : "attempts") →
+                </a>
+            }
+            else
+            {
+                <a asp-page="/History">View history →</a>
+            }
+        </div>
+        <div class="saved-work-links">
+            <a asp-page="/History" asp-route-kind="test">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v6l-6 10a1 1 0 001 2h14a1 1 0 001-2l-6-10V3 M7 15h10"/></svg>
+                <span>Test attempts</span><strong>@saved.Attempts</strong>
+            </a>
+            <a asp-page="/Builds">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5 M12 12v10"/></svg>
+                <span>Build history</span><strong>@saved.Builds</strong>
+            </a>
+            <a asp-page="/Loads">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M5 16v-4M12 16V8M19 16V4"/></svg>
+                <span>Load test reports</span><strong>@saved.Loads</strong>
+            </a>
+            <a asp-page="/Soaks">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 13h4l3-8 5 15 3-9 2 2h3"/></svg>
+                <span>Soak test reports</span><strong>@saved.Soaks</strong>
+            </a>
+        </div>
+    </nav>
+}

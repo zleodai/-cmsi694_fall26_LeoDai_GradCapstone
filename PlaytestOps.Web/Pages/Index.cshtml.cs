@@ -1,13 +1,16 @@
 using System.Data.Common;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
+using PlaytestOps.Web.Data;
 using PlaytestOps.Web.Services;
 using PlaytestOps.Web.Bridge;
 
 namespace PlaytestOps.Web.Pages;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class IndexModel(IPlaytestService tests, BridgeRegistry registry, RunService runs, ILogger<IndexModel> logger) : PageModel
+public class IndexModel(IPlaytestService tests, BridgeRegistry registry, RunService runs,
+    ApplicationDbContext database, ILogger<IndexModel> logger) : PageModel
 {
     public TestListViewModel TestList { get; private set; } = new([]);
 
@@ -58,10 +61,20 @@ public class IndexModel(IPlaytestService tests, BridgeRegistry registry, RunServ
             var sessions = registry.List();
             var connectedProjects = sessions.Where(session => session.Connected).Select(session => session.ProjectId).ToHashSet();
             var pairedProjects = sessions.Select(session => session.ProjectId).ToHashSet();
+            var active = await tests.HasActiveRunsAsync(pairedProjects, cancellationToken);
+            // Keep disconnected project catalogs and individual logs out of the live test list.
+            // The overview only needs counts, and never refreshes those during a domain reload.
+            var summary = connectedProjects.Count == 0 && !active ? new SavedWorkSummary(
+                await database.PlaytestRuns.CountAsync(cancellationToken),
+                await database.PlaytestRuns.CountAsync(run => run.State == "Failed", cancellationToken),
+                await database.UnityBuilds.CountAsync(cancellationToken),
+                await database.LoadRuns.CountAsync(cancellationToken),
+                await database.SoakRuns.CountAsync(cancellationToken),
+                await database.UnityBuilds.AnyAsync(build => build.State == "Succeeded", cancellationToken)) : null;
             return new(await tests.GetTestsAsync(connectedProjects, cancellationToken),
                 ConnectedProjects: connectedProjects, Notice: TempData["RunNotice"] as string,
                 CanRun: BridgeRegistry.IsLocalOperator(HttpContext),
-                HasActiveWork: await tests.HasActiveRunsAsync(pairedProjects, cancellationToken));
+                HasActiveWork: active, SavedWork: summary);
         }
         catch (DbException exception)
         {

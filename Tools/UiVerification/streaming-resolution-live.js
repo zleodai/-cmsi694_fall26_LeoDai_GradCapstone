@@ -4,10 +4,13 @@ async (page) => {
     if (state.session && !state.session.exited) throw new Error("Stop the current native player first");
     const build=state.builds.find(item=>item.projectName==="PlaytestOps Streaming Probe"&&item.streamingCapable);
     await page.getByLabel("Successful build",{exact:true}).selectOption(build.buildId);
+    if (!await page.locator("#streaming-capture").evaluate(panel => panel.open))
+        await page.locator("#streaming-capture summary").click();
+    await page.locator("#streaming-diagnostics").check();
     await page.getByLabel("Capture width",{exact:true}).fill("960");
     await page.getByLabel("Capture height",{exact:true}).fill("540");
     await page.getByRole("button",{name:"Start streams",exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector("#streaming-video").videoWidth===960&&document.querySelector("#streaming-video").videoHeight===540);
+    await page.waitForFunction(()=>document.querySelector("#streaming-video")?.videoWidth===960&&document.querySelector("#streaming-video").videoHeight===540);
     await page.locator("#streaming-video").click();
     await page.waitForFunction(()=>window.playtestopsStreaming?.controlActive);
     await page.locator("#streaming-video").focus();

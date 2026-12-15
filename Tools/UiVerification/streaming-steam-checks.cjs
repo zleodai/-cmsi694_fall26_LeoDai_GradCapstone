@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { setup, check, settle } = require("./streaming-multistream-checks.cjs");
+const harness = require("./streaming-multistream-checks.cjs");
+const { setup, check, settle } = harness;
 
 async function selectBuild(h, id) {
     h.node("build").value = id;
@@ -24,6 +25,8 @@ async function main() {
     check(!h.node("profile-field").hidden && h.node("profile").options.map(option => option.textContent).join("|") ===
         "Single player|Local multiplayer|Steam multiplayer", "multi-capability build exposes the three supported play modes");
     check(h.node("profile").value === "single", "dual-capability build retains the single-player default");
+    check(!h.requests.some(item => item.url.endsWith("/steam-environments")),
+        "local play does not inspect Steam or Sandboxie until Steam is selected");
 
     h.node("profile").value = "arena-steam";
     h.node("profile").emit("change");
@@ -93,6 +96,8 @@ async function main() {
     const environmentRequests = () => refresh.requests.filter(item => item.url.endsWith("/steam-environments") && item.method === "GET").length;
     const beforeRefresh = environmentRequests();
     refresh.node("refresh").click();
+    check(refresh.node("start").disabled && defaultBox.disabled,
+        "Steam launch is blocked while an old selection is being rechecked");
     await settle();
     defaultBox = refresh.node("steam-sandbox-options").querySelectorAll("input[type=checkbox]").find(box => box.value === "DefaultBox");
     check(environmentRequests() === beforeRefresh + 1 && defaultBox.checked,
@@ -142,7 +147,7 @@ async function main() {
         "Streaming page contains the profile and sandbox selection without a sign-in/configuration flow");
     check(!razor.includes('id="streaming-take-control"') && !razor.includes('id="streaming-release-control"'),
         "Steam setup does not restore deleted control buttons");
-    process.stdout.write("SUCCESS: focused Steam streaming UI checks\n");
+    process.stdout.write(`SUCCESS: ${harness.checks} focused Steam streaming UI checks\n`);
 }
 
 main().catch(error => { process.stderr.write(`${error.stack || error}\n`); process.exitCode = 1; });

@@ -15,6 +15,7 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
     private readonly Dictionary<int, LoadParticipantResult> participants = [];
     private readonly Dictionary<int, (double Seconds, double Elapsed)> cpu = [];
     private readonly Dictionary<int, long> logSequences = [];
+    private int[] priorErrors = [];
     private int stageIndex;
     private int sequence;
     private int highestConnected;
@@ -57,9 +58,13 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
             await MeasureStageAsync(ct);
         }
 
-        run.Verdict = stages.All(stage => stage.Verdict == "Passed") ? "Passed" : "Failed";
-        run.StopReason = "All configured stages were attempted.";
-        if (run.Verdict == "Failed") run.LimitSource = "Undetermined on a shared machine";
+        var blocked = stages.FirstOrDefault(stage => stage.Verdict is "Threshold exceeded" or "Workload not achieved")
+            ?? stages.FirstOrDefault(stage => stage.Verdict != "Passed");
+        run.Verdict = blocked is null ? "Passed" : blocked.Verdict == "Insufficient data" ? "Inconclusive" : "Failed";
+        run.StopReason = blocked is null
+            ? "All planned stages met the configured limits."
+            : $"{blocked.Target} players · {blocked.Reason}";
+        if (blocked != null) run.LimitSource = "Undetermined on a shared machine";
     }
 
     private static void CheckMachineHeadroom()
@@ -96,30 +101,38 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
     private async Task MeasureStageAsync(CancellationToken ct)
     {
         await ChangePhaseAsync("Measuring", ct);
-        var measurement = new LoadStageMeasurement(stages[stageIndex], config);
-        var timer = Stopwatch.StartNew();
+        var measurement = new LoadStageMeasurement(stages[stageIndex], config, priorErrors);
+        var start = clock.Elapsed.TotalSeconds;
         var startUtc = DateTime.UtcNow;
-        var next = 0d;
+        double elapsed;
         while (true)
         {
-            var observation = await ObserveAsync(ct);
-            var elapsed = timer.Elapsed.TotalSeconds;
+            var sweepStarted = clock.Elapsed.TotalSeconds - start;
+            // Attribute the observation to its capture time, excluding writes to SQLite.
+            var (observation, capturedAt) = await ObserveAsync(ct);
+            elapsed = capturedAt - start;
             measurement.Add(observation, elapsed);
             stages[stageIndex] = measurement.Evaluate(elapsed, complete: false) with { MeasurementStartedUtc = startUtc };
             await PersistAsync(ct);
             if (elapsed >= config.HoldSeconds) break;
-            next = Math.Min(config.HoldSeconds, Math.Floor(timer.Elapsed.TotalSeconds) + 1);
-            var remaining = next - timer.Elapsed.TotalSeconds;
-            if (remaining > 0) await Task.Delay(TimeSpan.FromSeconds(remaining), ct);
+            var remaining = SampleDelaySeconds(sweepStarted, clock.Elapsed.TotalSeconds - start, config.HoldSeconds);
+            if (remaining > 0) await Task.Delay((int)Math.Ceiling(remaining * 1000), ct);
         }
 
-        var result = measurement.Evaluate(timer.Elapsed.TotalSeconds, complete: true) with { MeasurementStartedUtc = startUtc };
+        var result = measurement.Evaluate(elapsed, complete: true) with { MeasurementStartedUtc = startUtc };
+        priorErrors = measurement.CumulativeErrors;
         stages[stageIndex] = result;
         if (result.Verdict is "Passed" or "Threshold exceeded") highestSustained = result.Target;
         await PersistAsync(ct);
     }
 
-    private async Task<LoadObservation> ObserveAsync(CancellationToken ct)
+    // Schedule from the start of this sweep. A slow sweep that crosses a second
+    // boundary must not incur another full second of idle time. Actual capture
+    // timestamps still determine coverage, and missed samples are never backfilled.
+    internal static double SampleDelaySeconds(double started, double finished, int holdSeconds) =>
+        Math.Max(0, Math.Min(holdSeconds, Math.Floor(started) + 1) - finished);
+
+    private async Task<(LoadObservation Observation, double CapturedAt)> ObserveAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var group = supervisor.ReadLoad(run.Id)
@@ -145,7 +158,7 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
         var lost = group.Participants.FirstOrDefault(p => p.Exited && p.ProcessId.HasValue || p.Telemetry?.Disconnects > 0);
         if (lost is not null)
             throw new InvalidOperationException($"Player {lost.Index + 1} left during {stage.Phase.ToLowerInvariant()} (exit code {lost.ExitCode?.ToString() ?? "unavailable"}).");
-        return observation;
+        return (observation, elapsed);
     }
 
     private LoadPlayerObservation ObservePlayer(SoakPlayerSnapshot player, DateTime now, double elapsed)
@@ -170,7 +183,7 @@ internal sealed class LoadMeasurement(ApplicationDbContext db, LoadRun run, Load
             player.WorkingSetBytes, game?.AcceptedInputs, game?.Shots, game?.Errors, game?.DroppedEvents,
             player.Index > 0 && game?.RttUtc is { } source && (now - source.UtcDateTime).TotalSeconds is >= -1 and <= 3
                 ? game.RttMs : null, game?.RttUtc, captured, Math.Max(0, logs.Length - captured.Length),
-            game?.AttemptedInputs, game?.ServerTickRate, game?.ServerNetworkUpdateMs);
+            game?.AttemptedInputs, game?.ServerTickRate, game?.ServerNetworkUpdateMs) { TelemetryUtc = game?.Utc };
     }
 
     private void TrackPlayers(SoakGroupSnapshot group)
@@ -224,6 +237,9 @@ internal sealed record LoadObservation(int Connected, int Ready, bool RosterObse
 internal sealed record LoadPlayerObservation(int Index, string InstanceId, int? ProcessId, bool Ready, double? CpuPercent,
     long? PrivateBytes, long? WorkingSetBytes, long? Inputs, long? Shots, int? Errors, int? DroppedEvents,
     double? GameRttMs, DateTimeOffset? GameRttUtc, LoadLog[] Logs, int OmittedLogs,
-    int? AttemptedInputs, int? ServerTickRate, double? ServerNetworkUpdateMs);
+    int? AttemptedInputs, int? ServerTickRate, double? ServerNetworkUpdateMs)
+{
+    public DateTimeOffset? TelemetryUtc { get; init; }
+}
 
 internal sealed record LoadLog(long Sequence, DateTimeOffset Utc, string Level, string Message);

@@ -1,77 +1,159 @@
 @page
 @using PlaytestOps.Web.Streaming
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @{
     ViewData["Title"] = "Automations";
-    var canEdit = StreamingEndpoints.IsLocalRequest(HttpContext);
+    var demo = !string.IsNullOrWhiteSpace(Configuration["PlaytestOps:DemoProject"]);
+    var canEdit = !demo && StreamingEndpoints.IsLocalRequest(HttpContext);
 }
 @section Styles {
     <link rel="stylesheet" href="~/css/automations.css" asp-append-version="true" />
 }
 
-<div id="automations">
+<div id="automations" data-local="@(canEdit ? "true" : "false")">
     <h1>Automations</h1>
-    <p class="page-description">Run ordered checks when a branch receives a new changeset.</p>
-    <p id="automation-connection" role="status" class="automation-message">Loading automations…</p>
+    <p class="page-description">Watch a Unity Version Control branch and run a sequence of checks on each new changeset.</p>
+    @if (demo)
+    {
+        <section class="vcs-card automation-setup">
+            <h2>Branch rules are off in the Arena demo</h2>
+            <p>Open <strong>PlaytestOps.cmd</strong> or run the launcher without <code>-Demo</code> to connect a dedicated test runner. The demo keeps its own profiles and history.</p>
+            <a asp-page="/Loads">Run a load test</a> · <a asp-page="/Soaks">Run a soak test</a>
+        </section>
+    }
+    else
+    {
+        <p id="automation-connection" role="status" class="automation-message">@(canEdit ? "Loading automations…" : "Open the dashboard on its host machine to view run history and edit rules.")</p>
+    }
+    <p id="automation-history-error" role="alert" class="automation-message"></p>
+    @if (canEdit)
+    {
+        <p id="automation-save-status" role="status" class="automation-message"></p>
+    }
     <noscript><p>Enable JavaScript to view and configure automations.</p></noscript>
 
-    <div class="automation-grid">
+    @if (canEdit)
+    {
+        <section id="automation-no-bindings" class="vcs-card automation-setup" aria-labelledby="automation-setup-title" hidden>
+            <h2 id="automation-setup-title">Set up a test runner</h2>
+            <p>Branch rules need a dedicated Unity Version Control workspace on the dashboard host.</p>
+            <ol>
+                <li>Install the Unity Version Control command-line client and a licensed Unity Editor on the Windows host. Create a dedicated workspace for the game's repository and keep it closed in Unity while the runner is in use.</li>
+                <li>In <code>PlaytestOps.Web/appsettings.json</code>, add <code>Pipelines:Bindings</code> to the dashboard configuration. Use the game's <code>projectId</code> from <code>ProjectSettings/PlaytestOps.json</code>, the full workspace and Editor paths, and the branch names in promotion order.</li>
+                <li>Restart the dashboard, return here and choose <strong>New rule</strong>.</li>
+            </ol>
+            <details>
+                <summary>Show example runner settings</summary>
+                <p>Merge the <code>Pipelines</code> section into the host configuration and replace the sample values.</p>
+                <pre tabindex="0" aria-label="Example test runner configuration"><code>{
+  "Pipelines": {
+    "Bindings": [
+      {
+        "Id": "arena-runner",
+        "ProjectId": "ab2151ade0004df3a6c700007f000001",
+        "Repository": "ArenaGame@@localhost:8084",
+        "Workspace": "D:\\PlaytestRunners\\ArenaGame",
+        "UnityExe": "C:\\Program Files\\Unity\\Hub\\Editor\\6000.6.0f1\\Editor\\Unity.exe",
+        "Branches": ["/main", "/main/staging", "/main/prod"]
+      }
+    ]
+  }
+}</code></pre>
+            </details>
+        </section>
+    }
+
+    <div id="automation-overview" class="automation-grid" hidden="@(!canEdit)">
         <section class="vcs-card" aria-labelledby="automation-rules-title">
             <div class="automation-heading">
                 <h2 id="automation-rules-title">Branch rules</h2>
                 @if (canEdit)
                 {
-                    <button id="automation-new" class="btn btn-primary btn-sm" type="button" disabled>New rule</button>
+                    <button id="automation-new" class="btn btn-primary btn-sm" type="button" hidden>New rule</button>
                 }
             </div>
-            @if (canEdit)
-            {
-                <p id="automation-no-bindings" class="automation-message" hidden>Configure a pipeline binding to add a branch rule.</p>
-            }
-            else
-            {
-                <p class="automation-message">Open the dashboard on its host machine to edit rules.</p>
-            }
-            <p id="automation-no-rules" class="automation-message" hidden>No branch rules yet.</p>
+            <p id="automation-no-rules" class="automation-message" hidden></p>
+            <p class="automation-message" hidden id="automation-rule-help">Choose a test runner and a branch, then add steps in the order they should run.</p>
             <ul id="automation-rules" class="automation-list"></ul>
 
-            @if (canEdit)
-            {
-                <form id="automation-editor" hidden>
-                    @Html.AntiForgeryToken()
-                    <fieldset id="automation-fields" class="automation-form">
-                        <legend id="automation-editor-title">New rule</legend>
-                        <label class="form-label" for="automation-name">Name</label>
-                        <input class="form-control" id="automation-name" maxlength="128" required />
-                        <label class="form-label" for="automation-binding">Binding</label>
-                        <select class="form-select" id="automation-binding" required></select>
-                        <label class="form-label" for="automation-branch">Branch</label>
-                        <select class="form-select" id="automation-branch" required></select>
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="automation-enabled" />
-                            <label class="form-check-label" for="automation-enabled">Enabled</label>
-                        </div>
-                        <h3>Steps</h3>
-                        <ol id="automation-editor-steps" class="automation-steps"></ol>
-                        <div class="automation-buttons">
-                            <button id="automation-add-step" class="btn btn-outline-secondary btn-sm" type="button">Add step</button>
-                        </div>
-                        <div class="automation-buttons">
-                            <button class="btn btn-primary" type="submit">Save rule</button>
-                            <button id="automation-cancel" class="btn btn-outline-secondary" type="button">Cancel</button>
-                        </div>
-                    </fieldset>
-                </form>
-                <p id="automation-save-status" role="status" class="automation-message"></p>
-                <p id="automation-save-error" role="alert" class="automation-message text-danger"></p>
-            }
         </section>
 
         <section class="vcs-card" aria-labelledby="automation-runs-title">
-            <h2 id="automation-runs-title">Recent runs</h2>
-            <p id="automation-no-runs" class="automation-message" hidden>No runs yet.</p>
+            <h2 id="automation-runs-title">Run history</h2>
+            <p id="automation-no-runs" class="automation-message" hidden></p>
+            <p class="automation-message" id="automation-run-help" hidden>Expand a run to inspect its steps, reports and logs.</p>
             <ul id="automation-runs" class="automation-list"></ul>
         </section>
     </div>
+
+    @if (canEdit)
+    {
+        <form id="automation-editor" hidden aria-labelledby="automation-editor-title">
+            @Html.AntiForgeryToken()
+            <fieldset id="automation-fields" class="automation-form">
+                <legend class="visually-hidden">Configure a branch rule</legend>
+                <div class="automation-builder">
+                    <div class="automation-canvas">
+                        <section class="vcs-card">
+                            <div class="automation-heading">
+                                <h2 id="automation-editor-title">New rule</h2>
+                                <span class="automation-meta">Unity Version Control</span>
+                            </div>
+                            <div class="automation-source">
+                                <div>
+                                    <label class="form-label" for="automation-name">Rule name</label>
+                                    <input class="form-control" id="automation-name" maxlength="128" placeholder="e.g. Staging checks" required />
+                                </div>
+                                <div>
+                                    <label class="form-label" for="automation-binding">Test runner</label>
+                                    <select class="form-select" id="automation-binding" required></select>
+                                </div>
+                                <div>
+                                    <label class="form-label" for="automation-branch">Watched branch</label>
+                                    <select class="form-select" id="automation-branch" required></select>
+                                </div>
+                            </div>
+                        </section>
+                        <section class="vcs-card" aria-labelledby="automation-sequence-title">
+                            <div class="automation-heading">
+                                <h2 id="automation-sequence-title">Steps</h2>
+                                <div id="automation-starters" class="automation-buttons" role="group" aria-label="Start with a sequence">
+                                    <span class="automation-meta">Start with</span>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-sequence="EditMode PlayMode">Unity tests</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-sequence="Build">Build only</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-sequence="Build Load Soak">Build + performance</button>
+                                </div>
+                            </div>
+                            <ol id="automation-editor-steps" class="automation-steps"></ol>
+                            <button id="automation-add-step" class="btn btn-outline-secondary btn-sm" type="button">Add step</button>
+                        </section>
+                    </div>
+                    <section class="vcs-card automation-review" aria-labelledby="automation-review-title">
+                        <h2 id="automation-review-title">Review order</h2>
+                        <p id="automation-trigger" class="automation-message"></p>
+                        <ol id="automation-preview"></ol>
+                        <p id="automation-dependency" class="automation-problem" role="status"></p>
+                        <p class="automation-message">A failed step blocks all later steps.</p>
+                        <hr />
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="automation-enabled" aria-describedby="automation-enabled-hint" />
+                            <label class="form-check-label" for="automation-enabled">Watch for new changesets</label>
+                        </div>
+                        <p id="automation-enabled-hint" class="automation-message"></p>
+                        <div id="automation-promote-warning" class="form-check" hidden>
+                            <input class="form-check-input" type="checkbox" id="automation-confirm" />
+                            <label class="form-check-label" for="automation-confirm" id="automation-confirm-label"></label>
+                        </div>
+                        <div class="automation-buttons">
+                            <button id="automation-save" class="btn btn-primary" type="submit">Save rule</button>
+                            <button id="automation-cancel" class="btn btn-outline-secondary" type="button">Cancel</button>
+                        </div>
+                        <p id="automation-save-error" role="alert" class="automation-message text-danger"></p>
+                    </section>
+                </div>
+            </fieldset>
+        </form>
+    }
 </div>
 
 @section Scripts {

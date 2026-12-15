@@ -6,20 +6,25 @@
 
 <section class="dashboard-heading" aria-labelledby="dashboard-title">
     <div>
-        <h1 id="dashboard-title">Test View</h1>
-        <p><a asp-page="/Editors">Connect a Unity Editor</a></p>
+        <h1 id="dashboard-title">Tests</h1>
+        <p class="page-description">Run Unity checks in Edit Mode or Play Mode and inspect their results.</p>
     </div>
-    <form method="get" asp-page="/Index" hx-get="@Url.Page("/Index", "Tests")"
-          hx-target="#test-list" hx-swap="innerHTML" hx-sync="#test-list:drop" hx-disabled-elt="#test-list form button:not([disabled]), .refresh-button:not([disabled])"
-          hx-indicator="#refresh-indicator" hx-request='{"timeout":15000}'>
-        <button class="btn btn-primary refresh-button" type="submit">Refresh tests</button>
-        <span id="refresh-indicator" class="htmx-indicator" role="status">Refreshing…</span>
-    </form>
+    <a asp-page="/History" asp-route-kind="test" class="btn btn-outline-secondary">
+        <svg class="action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 119 10 9 9 0 01-7.8-4.5 M3 5v6h6 M12 7v5l3.5 2"/></svg>
+        Test history
+    </a>
 </section>
 
-<p class="refresh-note">Only tests from the connected Unity Editor are shown. Queue tests to run one at a time in that project. Progress refreshes while work is active; no polling runs when idle. The latest five attempts are shown; all attempts are saved. Refresh after connecting or disconnecting an Editor.</p>
 <p id="refresh-error" class="load-error" role="alert" hidden>Couldn't refresh tests. Check your connection and try again. Any results below may be out of date.</p>
 
-<section id="test-list" aria-label="Connected Editor tests" aria-live="polite" aria-busy="false">
+<section id="test-list" aria-label="Connected Editor tests" aria-busy="false">
     <partial name="_TestList" model="Model.TestList" />
 </section>
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/test-workspace.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script src="~/js/copy-value.js" asp-append-version="true"></script>
+    <script src="~/js/test-catalog.js" asp-append-version="true"></script>
+}

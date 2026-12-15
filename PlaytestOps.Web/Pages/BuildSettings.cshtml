@@ -7,21 +7,48 @@
 <section class="dashboard-heading" aria-labelledby="build-settings-title">
     <div><h1 id="build-settings-title">Windows build settings</h1><p class="page-description">Read and edit the connected Editor's Windows build configuration. Changes are saved in the Unity project.</p></div>
 </section>
-<form method="get" class="source-controls">
-    <div class="source-control">
-        <label for="build-project">Connected Unity project</label>
-        <select id="build-project" name="projectId" class="form-select">
-            @if (Model.SelectedProject is null) { <option value="">Choose a project</option> }
-            @foreach (var project in Model.Projects)
-            { <option value="@project.ProjectId" selected="@(project.ProjectId == Model.SelectedProjectId)">@project.ProjectName · Unity @project.UnityVersion</option> }
-        </select>
+@if (Model.Projects.Count > 1 || (Model.Projects.Count == 1 && Model.SelectedProject is null))
+{
+    <form method="get" class="source-controls">
+        <div class="source-control">
+            <label for="build-project">Connected Unity project</label>
+            <select id="build-project" name="projectId" class="form-select">
+                @if (Model.SelectedProject is null) { <option value="">Choose a project</option> }
+                @foreach (var project in Model.Projects)
+                {
+                    <option value="@project.ProjectId" selected="@(project.ProjectId == Model.SelectedProjectId)">@project.ProjectName · Unity @project.UnityVersion</option>
+                }
+            </select>
+        </div>
+        <button type="submit" class="btn btn-outline-secondary">View settings</button>
+    </form>
+}
+@if (Model.Projects.Count == 0 || (!string.IsNullOrEmpty(Model.SelectedProjectId) && Model.SelectedProject is null))
+{
+    <div class="empty-state">
+        <h2>@(Model.Projects.Count == 0 ? "No Unity Editor connected" : "The selected Unity project is disconnected")</h2>
+        <p>Open the project in Unity and connect its Editor to read or edit Windows build settings. You can review saved build results from Builds.</p>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <a class="btn btn-primary" asp-page="/Editors">Open Editors</a>
+            <a asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId">View build history</a>
+        </div>
     </div>
-    <button type="submit" class="btn btn-primary">Refresh build settings</button>
-</form>
-@if (Model.Error is not null)
-{ <div class="empty-state load-error" role="alert"><h2>Build settings unavailable</h2><p>@Model.Error</p></div> }
-else if (Model.Projects.Count == 0)
-{ <div class="empty-state"><h2>No Unity Editor connected</h2><p><a asp-page="/Editors">Connect an Editor</a> to view and modify its configuration.</p></div> }
+}
+else if (Model.Error is not null)
+{
+    <div class="empty-state load-error" role="alert">
+        <h2>Build settings unavailable</h2>
+        <p>@Model.Error</p>
+        <a asp-page="/BuildSettings" asp-route-projectId="@Model.SelectedProjectId">Reload settings</a>
+    </div>
+}
+else if (Model.SelectedProject is null)
+{
+    <div class="empty-state">
+        <h2>Choose a connected project</h2>
+        <p>Select a project above to view or edit its Windows build settings.</p>
+    </div>
+}
 else if (Model.Snapshot is { } snapshot)
 {
     <section class="vcs-card" data-build-state="@snapshot.State" data-build-revision="@snapshot.Revision">
@@ -38,7 +65,11 @@ else if (Model.Snapshot is { } snapshot)
         <details class="mb-3"><summary>Scope, formats and capability report (@snapshot.Limitations.Length notes)</summary>
             <ul>@foreach (var limitation in snapshot.Limitations) { <li>@limitation</li> }</ul>
         </details>
-        <p>Save changes one setting at a time. A stale form is rejected if Unity settings, target, profile or connection changed. Forms expire after five minutes; refresh to renew. This page never starts a build or switches profiles.</p>
+        <p>Save changes one setting at a time. Forms expire after five minutes. Reload after changing the build profile, target, or settings in Unity.</p>
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <a class="btn btn-primary" asp-page="/Builds" asp-route-projectId="@Model.SelectedProjectId">Open Builds</a>
+            <a asp-page="/BuildSettings" asp-route-projectId="@Model.SelectedProjectId">Reload settings</a>
+        </div>
     </section>
     @if (snapshot.State == "available")
     {
@@ -57,10 +88,10 @@ else if (Model.Snapshot is { } snapshot)
                             <input type="hidden" name="editorSessionId" value="@Model.SelectedProject.SessionId" />
                             <input type="hidden" name="revision" value="@snapshot.Revision" />
                             <input type="hidden" name="settingId" value="@field.Id" />
-                            <div class="col-md-4"><label for="@inputId" class="form-label">@field.Label</label><div><code>@field.Id</code></div><small>@field.Kind · @(field.Editable ? "Editable" : "Read-only")</small></div>
+                            <div class="col-md-4"><label for="@inputId" class="form-label">@field.Label</label><div><code class="text-break">@field.Id</code></div><small>@field.Kind · @(field.Editable ? "Editable" : "Read-only")</small></div>
                             <div class="col-md-6">
                                 @if (!field.Editable)
-                                { <pre id="@inputId" class="text-wrap">@field.Value</pre> }
+                                { <pre id="@inputId" class="text-wrap text-break">@field.Value</pre> }
                                 else if (field.Kind == "bool" || field.Kind == "enum")
                                 {
                                     <select id="@inputId" name="value" class="form-select">

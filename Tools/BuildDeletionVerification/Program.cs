@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -133,6 +132,7 @@ async Task ServiceChecks()
     services.AddSingleton<BridgeRegistry>();
     services.AddSingleton<IWebHostEnvironment>(new FixtureEnvironment(scratch));
     services.AddSingleton<StreamingArtifactValidator>();
+    services.AddSingleton<ISteamStreamingLauncher, NoSteamLauncher>();
     services.AddSingleton<StreamingSupervisor>();
     services.AddSingleton<BuildDeletionService>();
     await using var provider = services.BuildServiceProvider();
@@ -361,20 +361,29 @@ async Task ServiceChecks()
     finally { lease.Dispose(); }
     Check((await blockedStart).StatusCode == 400 && supervisor.Snapshot() is null,
         "released lifecycle lease permits only the unknown-build rejection, never a player launch");
-    var currentField = typeof(StreamingSupervisor).GetField("current", BindingFlags.Instance | BindingFlags.NonPublic)
+    var groupField = typeof(StreamingSupervisor).GetField("group", BindingFlags.Instance | BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("Supervisor reservation field changed; update the explicit fixture.");
-    var sessionType = currentField.FieldType;
+    var group = Activator.CreateInstance(groupField.FieldType, nonPublic: true)
+        ?? throw new InvalidOperationException("Could not construct the disposable native-session group.");
+    var sessionType = typeof(StreamingSupervisor).GetNestedType("Session", BindingFlags.NonPublic)
+        ?? throw new InvalidOperationException("Supervisor session type changed; update the explicit fixture.");
     var reservation = Activator.CreateInstance(sessionType, nonPublic: true)
         ?? throw new InvalidOperationException("Could not construct the disposable native-session reservation.");
-    void Set(string name, object? value) => (sessionType.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-        ?? throw new InvalidOperationException("Supervisor fixture field changed: " + name)).SetValue(reservation, value);
+    static FieldInfo Field(object target, string name) =>
+        target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        ?? throw new InvalidOperationException("Supervisor fixture field changed: " + name);
+    void Set(string name, object? value) => Field(reservation, name).SetValue(reservation, value);
+    void SetGroup(string name, object? value) => Field(group, name).SetValue(group, value);
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    using var fakeChild = new Process();
     using var fakeArtifact = new StreamingArtifact(reserved.ExecutablePath, reserved.ProjectName, Array.Empty<FileStream>());
+    using var startup = (CancellationTokenSource)Field(group, "StartupCancellation").GetValue(group)!;
     Set("Id", Guid.NewGuid().ToString("N")); Set("InstanceId", Guid.NewGuid().ToString("N")); Set("BuildId", reserved.Id);
     Set("ProjectName", reserved.ProjectName); Set("Origin", "http://127.0.0.1:1"); Set("Token", "disposable-noncredential");
-    Set("Child", fakeChild); Set("Artifact", fakeArtifact); Set("Completion", completion.Task);
-    currentField.SetValue(supervisor, reservation);
+    Set("Group", group); Set("Role", "Host"); Set("StoragePath", scratch); Set("Completion", completion.Task);
+    SetGroup("Id", Guid.NewGuid().ToString("N")); SetGroup("Profile", "arena-kcp");
+    SetGroup("Artifact", fakeArtifact); SetGroup("Completion", completion.Task);
+    ((System.Collections.IList)Field(group, "Sessions").GetValue(group)!).Add(reservation);
+    groupField.SetValue(supervisor, group);
     try
     {
         foreach (var phase in new[] { "Starting", "Stopping", "Failed" })
@@ -383,39 +392,34 @@ async Task ServiceChecks()
             Check(!(await deletion.DeleteAsync(reserved.Id, false, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5))).Deleted,
                 phase + " owned-native reservation protects metadata even for a terminal build");
         }
-        Set("Exited", true); Set("State", "Stopped");
+        Set("Exited", true); Set("State", "Stopped"); Set("Completion", Task.CompletedTask);
         Check(!(await deletion.DeleteAsync(reserved.Id, false, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5))).Deleted,
-            "exited native reservation remains protected while cleanup completion is pending");
+            "exited player remains protected until its streaming group completes cleanup");
         Check((await Counts(serviceDatabase, reserved.Id)) == (true, 2) && File.Exists(reserved.ExecutablePath),
             "native lifecycle rejections preserve history, captured logs and output");
         var faultedCleanup = Task.FromException(new IOException("Synthetic cleanup failure; no native process exists."));
         _ = faultedCleanup.Exception;
         foreach (var cleanup in new[] { faultedCleanup, Task.FromCanceled(new CancellationToken(canceled: true)) })
         {
-            Set("Completion", cleanup);
+            SetGroup("Completion", cleanup);
             Check(!(await deletion.DeleteAsync(reserved.Id, false, CancellationToken.None)).Deleted,
                 "faulted or canceled native cleanup does not authorize deletion");
             Check(!string.IsNullOrWhiteSpace((await deletion.PreviewAsync(reserved.Id, CancellationToken.None))?.BlockedReason),
                 "incomplete native cleanup remains visibly blocked in its confirmation preview");
         }
-        Set("Completion", completion.Task);
+        SetGroup("Completion", completion.Task);
         completion.SetResult();
         Check((await deletion.DeleteAsync(reserved.Id, false, CancellationToken.None)).Deleted,
             "completed native cleanup releases metadata deletion without launching a player");
     }
-    finally { currentField.SetValue(supervisor, null); }
+    finally { groupField.SetValue(supervisor, null); }
 }
 
 async Task HttpChecks()
 {
     if (!File.Exists(appDll)) throw new FileNotFoundException("Build the updated app into <isolated-output-directory>/build first.", appDll);
-    int port;
-    using (var reservation = new TcpListener(IPAddress.Loopback, 0))
-    {
-        reservation.Start();
-        port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-    }
-    var address = "http://127.0.0.1:" + port;
+    var endpoint = new FixtureEndpoint();
+    var address = endpoint.Address;
     var start = new ProcessStartInfo("dotnet")
     {
         WorkingDirectory = appRoot, UseShellExecute = false, CreateNoWindow = true,
@@ -502,8 +506,14 @@ async Task HttpChecks()
     Check(!(await client.GetStringAsync("/Builds")).Contains(build.Id, StringComparison.Ordinal),
         "deleted build disappears from saved history");
     using (var state = await client.GetAsync("/api/streaming/state"))
-        Check(!(await state.Content.ReadAsStringAsync()).Contains(build.Id, StringComparison.Ordinal),
-            "deleted successful build disappears from streaming selection");
+    {
+        Check(state.StatusCode == HttpStatusCode.OK, "streaming state can be inspected after a deletion");
+        using var snapshot = JsonDocument.Parse(await state.Content.ReadAsStringAsync());
+        var candidates = snapshot.RootElement.GetProperty("builds").EnumerateArray()
+            .Select(candidate => candidate.GetProperty("buildId").GetString()).ToArray();
+        Check(candidates.Contains(neighbor.Id) && !candidates.Contains(build.Id),
+            "streaming selection retains the neighboring build and excludes the deleted one");
+    }
     using (var replay = await Post(route, origin: address))
         Check(replay.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict,
             "replayed destructive form cannot delete a different build");
@@ -586,6 +596,17 @@ finally
     server?.Dispose();
     lock (serverLogs) File.WriteAllLines(Path.Combine(output, "build-deletion-server.log"), serverLogs);
     Console.WriteLine("Disposable fixture: " + scratch);
+}
+
+sealed class NoSteamLauncher : ISteamStreamingLauncher
+{
+    public SteamEnvironmentInspection InspectEnvironments() =>
+        throw new InvalidOperationException("Deletion checks must never inspect Steam.");
+    public Task ValidateEnvironmentsAsync(IReadOnlyList<string> sandboxNames, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("Deletion checks must never validate Steam.");
+    public Task<IStreamingOwnedProcess> LaunchAsync(string executablePath, string workingDirectory, string storagePath,
+        string? sandboxName, IReadOnlyList<string> arguments, string streamConfigJson, string steamConfigJson,
+        CancellationToken cancellationToken) => throw new InvalidOperationException("Deletion checks must never launch a game.");
 }
 
 sealed class FixtureEnvironment(string root) : IWebHostEnvironment

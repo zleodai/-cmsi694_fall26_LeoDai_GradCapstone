@@ -6,7 +6,7 @@ Connect the Unity Editor that owns the build, then use `/Builds` to create a Win
 
 Choose 2–4 total players. The normal Steam session is the host; select exactly one available Sandboxie box for each additional player. For example, 3 total players requires 2 selected boxes. The page lists configured boxes with a matching Steam process running. That availability check does not prove the account is signed in. Sign in manually in every context; the Steam build must report distinct account identities and join the host lobby for game readiness. The page does not install Steam or Sandboxie, configure boxes, or collect credentials.
 
-Once the session starts, use the existing player tiles to watch and control players. Click a tile to request control; press **Escape** to release control and unlock the mouse. Stream control and capture remain part of the existing `/Streaming` workflow.
+If the start button is disabled, check the message beside the box list. After starting or signing in to Steam, choose **Check Steam again**. Select the required boxes, then choose **Start streams**. Click a player to request control and press **Esc** to release it. See the [streaming workspace](streaming-workspace.md) for focus mode, metrics and reconnecting.
 
 ## Local prerequisites and paths
 
