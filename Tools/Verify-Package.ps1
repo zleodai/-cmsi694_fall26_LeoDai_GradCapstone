@@ -48,6 +48,12 @@ function Invoke-PackageSmokeTest([string]$Root, [switch]$Demo, [switch]$ExpectDa
             }
             $history = Invoke-WebRequest -UseBasicParsing "$base/History"
             if ($history.Content -notlike '*PlaytestOps Arena*') { throw 'The saved demo build is missing from History.' }
+            $buildId = ([uri]$server.Url).Query.Split('=')[1].Split('&')[0]
+            $details = Invoke-WebRequest -UseBasicParsing "$base/Builds/$buildId"
+            if ($details.Content -like '*id="build-delete-actions"*' -or
+                $details.Content -notmatch 'id="build-streaming"[^>]+players=2') {
+                throw 'The protected demo build needs a two-player action and no delete action.'
+            }
         } else {
             $history = Invoke-WebRequest -UseBasicParsing "$base/History"
             if ($server.Database -ne (Join-Path $web 'App_Data\playtestops.db') -or

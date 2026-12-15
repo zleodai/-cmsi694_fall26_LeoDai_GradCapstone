@@ -103,7 +103,11 @@ else if (Model.SelectedProject is null)
                     <td>@PacificTime.FormatUtc(build.RequestedAt)</td><td>@build.ProjectName</td><td>@build.State · @build.Phase</td>
                     <td>
                         <a asp-page="/BuildDetails" asp-route-id="@build.Id">View build details</a><br /><code class="text-break">@build.Id</code>
-                        @if (BuildDeletionService.IsTerminal(build.State))
+                        @if (DemoRegistration.IsSample(build))
+                        {
+                            <div class="mt-2"><a asp-page="/Streaming" asp-route-buildId="@build.Id" asp-route-players="2">Stream the sample</a></div>
+                        }
+                        else if (BuildDeletionService.IsTerminal(build.State))
                         {
                             <div class="mt-2"><a asp-page="/DeleteBuild" asp-route-id="@build.Id" aria-label="Review deletion of build @build.Id">Delete…</a></div>
                         }

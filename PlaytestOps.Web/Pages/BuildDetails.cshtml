@@ -10,7 +10,7 @@
         <h3>Playtest this build</h3>
         <p id="build-playtests-reason" hidden="@(Model.Playtests?.Reason is null)">@Model.Playtests?.Reason</p>
         <div class="d-flex flex-wrap gap-2">
-            <a id="build-streaming" class="btn btn-primary" asp-page="/Streaming" asp-route-buildId="@build.Id" hidden="@(Model.Playtests?.Streaming != true)">Open Streaming</a>
+            <a id="build-streaming" class="btn btn-primary" asp-page="/Streaming" asp-route-buildId="@build.Id" asp-route-players="@(DemoRegistration.IsSample(build) ? "2" : null)" hidden="@(Model.Playtests?.Streaming != true)">Open Streaming</a>
             <a id="build-loads" class="btn btn-outline-secondary" asp-page="/Loads" asp-route-buildId="@build.Id" hidden="@(Model.Playtests?.Loads != true)">Open Load tests</a>
             <a id="build-soaks" class="btn btn-outline-secondary" asp-page="/Soaks" asp-route-buildId="@build.Id" hidden="@(Model.Playtests?.Soaks != true)">Open Soak tests</a>
         </div>
@@ -34,7 +34,10 @@
         <summary>How build status updates</summary>
         <p>Live status updates while the build is pending or running. If a build stalls or reports Unknown, inspect Unity before releasing its reservation. The Editor can continue building after a disconnect.</p>
     </details>
-    <p id="build-delete-actions" hidden="@(!BuildDeletionService.IsTerminal(build.State))"><a asp-page="/DeleteBuild" asp-route-id="@build.Id">Delete build…</a> Review deletion of this history entry and its captured logs; local output deletion is optional.</p>
+    @if (!DemoRegistration.IsSample(build))
+    {
+        <p id="build-delete-actions" hidden="@(!BuildDeletionService.IsTerminal(build.State))"><a asp-page="/DeleteBuild" asp-route-id="@build.Id">Delete build…</a> Review deletion of this history entry and its captured logs. Local output deletion is optional.</p>
+    }
     <div id="build-unknown-actions" hidden="@(build.State != "Unknown")"><form method="post" asp-page-handler="ResolveUnknown"><p>Only clear this reservation after checking Unity. This does not stop a running build and existing output will not be removed.</p><button class="btn btn-outline-warning" type="submit">Acknowledge unknown result and release reservation</button></form></div>
 </section>
 <section class="vcs-card"><div class="vcs-section-heading"><h2>Build logs</h2><a asp-page="/BuildDetails" asp-page-handler="LogFile" asp-route-id="@build.Id">Download all captured logs</a></div>
