@@ -42,6 +42,11 @@ coverage/
 PlaytestOps.Web/output/
 /output/
 
+# Optional offline copy of the Windows release beside the checkout launchers
+/PlaytestOps-*-win-x64.zip
+/PlaytestOps-*-win-x64.zip.sha256
+/PlaytestOps-*-win-x64/
+
 # Logs and temporary files
 *.log
 *.tmp

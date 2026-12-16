@@ -1,3 +1,6 @@
 # Preserve pinned upstream bytes used by the Prism integrity checks.
 PlaytestOps.Web/wwwroot/lib/prism/1.30.0/prism-*.min.js -text
 PlaytestOps.Web/wwwroot/lib/prism/1.30.0/LICENSE -text
+
+# Both source and distribution shortcuts run through cmd.exe on Windows.
+*.cmd text eol=crlf

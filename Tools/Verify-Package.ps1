@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [string]$ScratchRoot = [IO.Path]::GetTempPath(),
-    [switch]$CheckLaunchers
+    [switch]$CheckLaunchers,
+    [switch]$CheckCheckout
 )
 $ErrorActionPreference = 'Stop'
 $zip = (Resolve-Path -LiteralPath $Package).Path
@@ -18,13 +19,16 @@ $work = Join-Path $parent ('po-' + [guid]::NewGuid().ToString('N').Substring(0, 
 $previous = @{}
 $success = $false
 
-function Test-WindowsLauncher([string]$Root, [bool]$Demo) {
+function Test-WindowsLauncher([string]$Root, [bool]$Demo, [string]$ProfileRoot) {
     $port = if ($Demo) { 5287 } else { 5286 }
     $name = if ($Demo) { 'Try-Arena.cmd' } else { 'PlaytestOps.cmd' }
     if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port) {
         throw "Cannot verify $name while port $port is in use."
     }
     $expected = Join-Path $Root 'PlaytestOps.Web\PlaytestOps.Web.exe'
+    if ($ProfileRoot) {
+        $expected = Join-Path $ProfileRoot "PlaytestOps\$($release.version)\PlaytestOps.Web\PlaytestOps.Web.exe"
+    }
     $invocation = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c .\$name")
     $invocation.WorkingDirectory = $Root
     $invocation.CreateNoWindow = $true
@@ -32,6 +36,10 @@ function Test-WindowsLauncher([string]$Root, [bool]$Demo) {
     $invocation.WindowStyle = 'Hidden'
     $invocation.Environment['PLAYTESTOPS_NO_BROWSER'] = '1'
     $invocation.Environment['NoDefaultCurrentDirectoryInExePath'] = '1'
+    if ($ProfileRoot) {
+        $invocation.Environment['LOCALAPPDATA'] = $ProfileRoot
+        $invocation.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+    }
     $process = [Diagnostics.Process]::Start($invocation)
     try {
         for ($i = 0; $i -lt 100; $i++) {
@@ -40,14 +48,15 @@ function Test-WindowsLauncher([string]$Root, [bool]$Demo) {
             catch { Start-Sleep -Milliseconds 250; continue }
             $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop | Select-Object -First 1
             $server = Get-Process -Id $owner.OwningProcess
-            if ($server.Path -ne $expected -or $server.Parent.Id -ne $process.Id -or
+            $shell = if ($ProfileRoot) { $server.Parent.Parent } else { $server.Parent }
+            if ($server.Path -ne $expected -or $shell.Id -ne $process.Id -or
                 ($page.Content -like '*data-demo="true"*') -ne $Demo) { throw "$name opened an unexpected dashboard." }
             Write-Host "Verified $name on port $port with current-directory lookup disabled."
             return
         }
         throw "Timed out waiting for $name."
     } finally {
-        # The sole child of this disposable shell is the newly extracted web server.
+        # Only terminate the disposable command shell and the processes it started.
         if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
         $process.Dispose()
     }
@@ -125,6 +134,39 @@ try {
     }
     Invoke-PackageSmokeTest $root -Demo
     Invoke-PackageSmokeTest $root
+    if ($CheckCheckout) {
+        # Exercise the repository shortcuts with no dev tools on PATH and no download.
+        $release = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Distribution\windows-demo.json') | ConvertFrom-Json
+        if ($hash -ne $release.sha256 -or $label -cne "PlaytestOps-$($release.version)-win-x64") {
+            throw 'Use the release pinned in Tools/Distribution/windows-demo.json for -CheckCheckout.'
+        }
+        $checkout = Join-Path $work 'clean checkout'
+        $profileRoot = Join-Path $work 'user'
+        New-Item -ItemType Directory -Path "$checkout\Tools\Distribution" -Force | Out-Null
+        foreach ($file in 'Try-Arena.cmd','PlaytestOps.cmd','Tools\Start-Release.ps1','Tools\Distribution\windows-demo.json') {
+            Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) $file) -Destination (Join-Path $checkout $file)
+        }
+        $offline = Join-Path $checkout "$label.zip"
+        Copy-Item -LiteralPath $zip -Destination $offline
+        Test-WindowsLauncher $checkout $true $profileRoot
+        # A restart must use the installed files even if the original ZIP becomes unusable.
+        [IO.File]::WriteAllText($offline, 'damaged')
+        Test-WindowsLauncher $checkout $false $profileRoot
+        $savedLocal = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = Join-Path $work 'empty profile'
+            try {
+                & (Join-Path $checkout 'Tools\Start-Release.ps1') -Arena
+                throw 'Accepted a damaged offline ZIP.'
+            } catch {
+                if ($_.Exception.Message -notlike 'Checksum mismatch.*') { throw }
+            }
+            if (Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\PlaytestOps" -Force) { throw 'Partial installation left behind.' }
+        } finally {
+            $env:LOCALAPPDATA = $savedLocal
+        }
+        Write-Host 'Verified checkout launch, cached restart and rejection of an invalid release ZIP.'
+    }
     if ($CheckLaunchers) {
         Test-WindowsLauncher $root $true
         Test-WindowsLauncher $root $false

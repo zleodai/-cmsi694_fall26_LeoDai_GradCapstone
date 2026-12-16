@@ -14,6 +14,19 @@ The command runs the solution's discovered .NET tests, then checks the dashboard
 
 `dotnet test PlaytestOps.slnx -c Release` is a smaller check for migrations, History, profile validation and reuse, storage behavior and path handling. A green result there covers only the discovered test project.
 
+## Check the repository shortcuts
+
+For the release in [windows-demo.json](../Tools/Distribution/windows-demo.json), put its Windows ZIP and matching `.sha256` in `output\releases`. Free ports 5286 and 5287. From PowerShell 7.2 or newer, run
+
+```powershell
+$release = Get-Content -Raw .\Tools\Distribution\windows-demo.json | ConvertFrom-Json
+.\Tools\Verify-Package.ps1 -Package ".\output\releases\PlaytestOps-$($release.version)-win-x64.zip" -CheckCheckout -CheckLaunchers
+```
+
+The checkout check runs the repository shortcuts under a temporary local profile with only Windows tools on PATH. It installs the local ZIP, restarts from cache and checks that a damaged ZIP cannot install into an empty profile. The launcher check runs the shortcuts inside the extracted package. Neither needs an Editor or a Steam account.
+
+When updating the pin, publish the matching release assets first. Verify that the public download matches the SHA-256 of the tested ZIP. Run `Try-Arena.cmd` from a fresh clone with an empty cache and no adjacent ZIP to check the network path too.
+
 ## Check a clean extraction
 
 Run the following on a trusted local package with PowerShell 7.2 or newer. The check starts temporary loopback dashboards, verifies that branch endpoints stay disabled in the demo, opens normal mode with its own empty history, relocates the temporary installation and tests rejection of a same-size DLL change. It never starts a game or an Editor. A successful check removes its temporary extraction.

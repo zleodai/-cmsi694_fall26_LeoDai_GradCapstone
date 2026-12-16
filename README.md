@@ -1,36 +1,48 @@
 # PlaytestOps
 
-Run Unity tests, build Windows players, control multiplayer sessions and investigate regressions from a local dashboard. The included **PlaytestOps Arena** is a small Mirror/KCP game with a playable host, clients and automated workloads.
+PlaytestOps lets a Unity developer run tests, build a game and control several local players in one browser. The **Arena** sample includes a playable host, up to three streamed clients, and automated load and soak tests.
 
 ## Try it on Windows x64
 
-| Goal | Start here | What you need |
+**Already cloned this repository? Double-click `Try-Arena.cmd` in the top folder.** It downloads the [Windows demo](https://github.com/zleodai/-cmsi694_fall26_LeoDai_GradCapstone/releases/tag/v0.6.0-demo.1) once, checks its SHA-256 and opens the dashboard. You need a browser with WebRTC, a graphics device and about 500 MB of free space for installation. The demo includes the .NET runtime and a compiled Unity game. You can run it without installing the Unity Editor, .NET SDK, Steam or Sandboxie.
+
+**Prefer a direct download?** [Download the Windows ZIP (115 MiB)](https://github.com/zleodai/-cmsi694_fall26_LeoDai_GradCapstone/releases/download/v0.6.0-demo.1/PlaytestOps-0.6.0-demo.1-win-x64.zip), extract the entire folder to a short, writable path and open **Try-Arena.cmd** inside. This is an unsigned Windows preview. [Compare its SHA-256](https://github.com/zleodai/-cmsi694_fall26_LeoDai_GradCapstone/releases/download/v0.6.0-demo.1/PlaytestOps-0.6.0-demo.1-win-x64.zip.sha256) with the output of `Get-FileHash .\PlaytestOps-0.6.0-demo.1-win-x64.zip` before extracting.
+
+1. Leave the terminal open. On [Streaming](http://localhost:5287/Streaming), select **PlaytestOps Arena**, **Host + 1 client** and **Start streams**.
+2. Click the client and move with **WASD**. Watch the host’s view. Press **Esc** to release control, click the host to switch players, then choose **Stop session**.
+3. Open **Load tests**. Set **Player targets** to `4, 8`. Under **Advanced stage timing and joins**, set **Measure each stage** to 20 seconds and **Settle after joins** to 10 seconds. Start the run and open **History** to review which stages passed. Each target includes the host.
+4. Stop any running session before pressing **Ctrl+C** in the launcher. Closing a browser tab only disconnects the viewer.
+
+![Four live Arena views in PlaytestOps, with a host and three local clients](docs/arena.png)
+
+### Which launcher should I use?
+
+| Goal | Open from the repository root | What it runs |
 | --- | --- | --- |
-| Try the multiplayer demo | Extract the Windows demo ZIP and double-click **Try-Arena.cmd** | A writable folder, a WebRTC-capable browser and a graphics device |
-| Connect your project | Double-click **PlaytestOps.cmd** in the ZIP, then open **Editors** | Unity 6000.6 and the included Editor package |
-| Work from the repository | Follow [Run from source](#run-from-source) | .NET 10 SDK and PowerShell |
-| Run a branch rule | Open **Automations** and configure a [dedicated runner](docs/branch-automation.md) | Unity, Unity Version Control and a separate workspace |
+| Play the sample or run load and soak tests | `Try-Arena.cmd` | Windows release with Arena on [port 5287](http://localhost:5287/Streaming) |
+| [Connect your own Unity project](#connect-a-unity-project) | `PlaytestOps.cmd` | Windows release with an empty dashboard on [port 5286](http://localhost:5286) |
+| [Build and run the current checkout](#run-from-source) | `Start-PlaytestOps.ps1` | Source code with the .NET 10 SDK |
+| [Configure a branch rule](docs/branch-automation.md) | **Automations** in the normal dashboard | A dedicated Unity Version Control workspace and Unity installation |
 
-The packaged demo includes the .NET runtime and a compiled game. It works without an open Unity Editor, Steam, a sandbox or a cloud login. GitHub's automatic **Source code** archives contain the source and build scripts. The Windows ZIP is a separate build artifact.
+Both repository shortcuts use the pinned Windows release. The first launch needs internet access. For an offline first launch, place the unmodified `PlaytestOps-0.6.0-demo.1-win-x64.zip` beside the shortcuts before opening one. Subsequent launches reuse `%LOCALAPPDATA%\PlaytestOps\0.6.0-demo.1`, even if you move the checkout. To use changes you made in source, run the PowerShell script instead.
 
-1. Extract the whole Windows ZIP to a short local path such as `C:\PlaytestOps`. Use an SSD for active workloads. If you received a checksum file, compare it with `Get-FileHash .\PlaytestOps-*-win-x64.zip` before extraction.
-2. Open **Try-Arena.cmd** and use the page it opens. If the browser stays closed, visit [Streaming on localhost:5287](http://localhost:5287/Streaming). Check that **PlaytestOps Arena** and **Host + 1 client** are selected. Choose **Start streams**. Click a player to control it. Press **Esc** to return to the dashboard. Select **Focus view** to enlarge one player.
-3. Choose **Stop session** before trying another workload. For a short test, open **Load tests**, set targets to `4, 8`, a 20-second hold and 10 seconds to settle. Save a profile to repeat the same test. Open **History** to find results after restarting.
-4. Finish any active test, then press **Ctrl+C** in the launcher window to stop the dashboard. Closing a tab only disconnects the viewer.
+The sample stores history in `PlaytestOps.Web\App_Data\demo.db` under the installation folder and disables branch runners. Normal mode stores its own `playtestops.db` there. Stop the dashboard before backing up `App_Data`. A manually extracted ZIP stores these files in the extracted folder.
 
-The normal dashboard uses [localhost:5286](http://localhost:5286) and `PlaytestOps.Web\App_Data\playtestops.db`. The Arena uses `demo.db` in the same folder, keeps its own workload profiles and disables branch runners. Start the same launcher to see the same history. Stop the dashboard and back up `App_Data` before upgrading. You can move the complete stopped demo folder. Keep your own Unity build folders in their original locations.
+- **No browser window?** Keep the launcher open and use the port link above. If a different service already owns the port, run `.\Tools\Start-Release.ps1 -Arena -Port 5290` from the checkout.
+- **Download blocked?** Use the Windows ZIP link above. GitHub’s automatic source archives omit the runtime and compiled game.
+- **Incomplete installation?** Stop the dashboard and rename its version folder to preserve your data. Run the shortcut again. If you downloaded a ZIP separately, move any damaged copy away first.
 
 [Dashboard guide](docs/dashboard-guide.md) · [Streaming controls](docs/streaming-workspace.md) · [Performance checks](docs/performance-analysis.md) · [Release validation](docs/release-verification.md)
 
 ## Run from source
 
-Install the Windows x64 [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows). Open PowerShell in the repository root. The first build restores packages from NuGet.
+Install the Windows x64 [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Open PowerShell in the repository root. The first build restores packages from NuGet and creates a local database. The dashboard starts on [localhost:5286](http://localhost:5286).
 
 ```powershell
 .\Start-PlaytestOps.ps1 -Foreground -OpenBrowser
 ```
 
-To build and try the Arena from source, install a licensed **Unity 6000.6.0f1** Editor with Windows build support. Close any previous Editor instance of the cached Arena. Run this command from the same directory.
+To compile the Arena from source, install a licensed **Unity 6000.6** Editor with Windows build support. Use `-UnityPath` to select a different patch version if you don’t have `6000.6.0f1` or the Unity CLI. Close any previous Editor instance of the cached Arena. Run this command from the same directory.
 
 ```powershell
 .\Start-PlaytestOps.ps1 -Demo -Port 5287 -Foreground -OpenBrowser
@@ -69,7 +81,7 @@ For an existing game outside the dashboard, the [standalone Steam session launch
 
 ## Verify and package a release
 
-Use a clean checkout on Windows. [Verification instructions](docs/release-verification.md) list the prerequisites and which suites use fixtures. The packaging command also needs the Unity installation described above. It publishes the Windows x64 dashboard, verifies the Arena artifacts, and writes a ZIP and SHA-256 file to `output\releases`. Give each build a new version.
+Use a clean checkout on Windows with [PowerShell 7.2 or later](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows). [Verification instructions](docs/release-verification.md) list the prerequisites and which suites use fixtures. The packaging command also needs the Unity installation described above. It publishes the Windows x64 dashboard, verifies the Arena artifacts, and writes a ZIP and SHA-256 file to `output\releases`. Give each build a new version.
 
 ```powershell
 .\Tools\Verify.ps1 -IncludeSoakFixture
